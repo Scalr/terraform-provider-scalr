@@ -1,0 +1,76 @@
+name: Jira Link
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions: {}
+
+# Runs of one PR go one after another, so an older run cannot write over a newer description
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  link:
+    name: Link the Jira ticket
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A base change alone, e.g. a stacked PR moved to master, cannot change the link
+    if: github.event.action != 'edited' || github.event.changes.title || github.event.changes.body
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Put the Jira link first
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // The event carries the PR as it was when the run was queued, the author may have edited it since
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: context.payload.pull_request.number,
+            })
+            const prefix = 'Jira: https://scalr-labs.atlassian.net/browse/'
+            // The PR's tickets are the keys in its title, a key in the description may be another ticket
+            const keys = [...new Set(pr.title.match(/\bSCALRCORE-\d+\b/g) || [])]
+            if (!keys.length && /scalrcore[-_ ]?\d+/i.test(pr.title)) {
+              core.warning(`No ticket is linked, the key in the title is mistyped: ${pr.title}`)
+            }
+            const trimNewlines = text => text.replace(/^\n+|\n+$/g, '')
+            const original = trimNewlines((pr.body || '').replace(/\r\n/g, '\n'))
+            // The workflow's lines are the links at the top, the title may name another ticket now, and a
+            // link to a title key anywhere else, e.g. moved down by an edit. An author's link to another
+            // ticket further down, or one inside a code block, stays.
+            const linkedKey = line => line.trimEnd().match(/^Jira: https:\/\/scalr-labs\.atlassian\.net\/browse\/(SCALRCORE-\d+)$/)?.[1]
+            const kept = []
+            let top = true
+            let fenced = false
+            let dropped = false
+            for (const line of original.split('\n')) {
+              const key = fenced ? undefined : linkedKey(line)
+              if (key && (top || keys.includes(key))) {
+                dropped = true
+                continue
+              }
+              // The blank line after a dropped link goes with it
+              if (dropped && line === '') {
+                continue
+              }
+              if (/^\s*(```|~~~)/.test(line)) {
+                fenced = !fenced
+              }
+              top = top && key !== undefined
+              dropped = false
+              kept.push(line)
+            }
+            const rest = trimNewlines(kept.join('\n'))
+            const links = keys.map(key => `${prefix}${key}`).join('\n')
+            const body = [links, rest].filter(Boolean).join('\n\n')
+            if (body === original) {
+              return
+            }
+            // A read-only token, e.g. on a Dependabot PR, or a body at GitHub's size limit leaves the PR as it is
+            try {
+              await github.rest.pulls.update({ ...context.repo, pull_number: pr.number, body })
+              core.info(`Linked ${keys.join(', ') || 'no ticket'}`)
+            } catch (error) {
+              core.warning(`The description is left as it is: ${error.message}`)
+            }
