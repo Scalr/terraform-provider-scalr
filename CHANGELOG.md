@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **New resource:** `scalr_module_namespace_environment` to link a single environment to a module namespace as a standalone object ([#587](https://github.com/Scalr/terraform-provider-scalr/pull/587)).
+
+### Changed
+
+- `scalr_module_namespace`: omitting `environments` now leaves the environment links unmanaged instead of removing them ([#587](https://github.com/Scalr/terraform-provider-scalr/pull/587)).
+
+### Deprecated
+
+- `scalr_module_namespace`: setting the `environments` attribute is deprecated. Use the `scalr_module_namespace_environment` resource instead. The attribute will become read-only in the next major version ([#587](https://github.com/Scalr/terraform-provider-scalr/pull/587)).
+
 ## [3.22.0] - 2026-11-27
 
 ### Added
