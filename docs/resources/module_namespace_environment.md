@@ -19,7 +19,7 @@ Each link is a separate resource, so an environment can be attached to a shared 
 
 The namespace must not be shared: a shared namespace is available in every environment already.
 
--> **Note** A workspace that is driven by a module from the namespace keeps the link alive: the server refuses the unlink until that workspace is gone. The provider retries the unlink for up to a minute. In a configuration with many such workspaces, add `depends_on = [scalr_module_namespace_environment.<name>]` to them so a destroy removes the workspaces before the link instead of waiting on the retry.
+-> **Note** The server refuses to remove a link while a workspace in that environment is driven by a module from the namespace. Terraform does not see that dependency, so a destroy can delete the link first and fail. Add `depends_on = [scalr_module_namespace_environment.<name>]` to every such workspace.
 
 ## Example Usage
 
