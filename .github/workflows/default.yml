@@ -147,6 +147,8 @@ jobs:
           prepare_runner: true
           wait_for_env: true
           no_segment: true
+          # The tests run on a GitHub-hosted runner, outside the networks the testenv VPN allows.
+          vpn_enabled: "false"
           agent_pool_id: ${{ vars.TACO_APOOL_ID }}
           working_directory: fatmouse
           secrets_bucket: scalr-tacobell-secrets
