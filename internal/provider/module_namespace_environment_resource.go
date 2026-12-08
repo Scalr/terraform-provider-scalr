@@ -28,9 +28,9 @@ var (
 	_ resource.ResourceWithImportState = &moduleNamespaceEnvironmentResource{}
 )
 
-// moduleNamespaceInUseMessage is part of the 422 the API returns while a module-driven
+// moduleNamespaceInUseCode is the error code the API returns while a module-driven
 // workspace fed by the namespace still exists in the environment.
-const moduleNamespaceInUseMessage = "modules from this namespace are used in the following workspaces"
+const moduleNamespaceInUseCode = "MODULE_NAMESPACE_IN_USE"
 
 func newModuleNamespaceEnvironmentResource() resource.Resource {
 	return &moduleNamespaceEnvironmentResource{}
@@ -230,8 +230,9 @@ func (r *moduleNamespaceEnvironmentResource) Delete(
 // isModuleNamespaceInUseError reports whether err is the 422 raised while a module-driven
 // workspace fed by the namespace still exists in the environment being unlinked.
 func isModuleNamespaceInUseError(err error) bool {
+	var apiErr *client.JSONAPIError
 	return errors.Is(err, client.ErrUnprocessableEntity) &&
-		strings.Contains(err.Error(), moduleNamespaceInUseMessage)
+		errors.As(err, &apiErr) && apiErr.Code == moduleNamespaceInUseCode
 }
 
 func (r *moduleNamespaceEnvironmentResource) ImportState(

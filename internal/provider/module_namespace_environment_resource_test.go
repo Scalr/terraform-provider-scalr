@@ -272,12 +272,13 @@ func testAccCheckScalrModuleNamespaceEnvironmentDestroy(s *terraform.State) erro
 	return nil
 }
 
-// The 422 raised while a module-driven workspace still uses the namespace gets its own
-// message telling the user to order the workspace before the link. Other 422s must keep
-// the plain API error. See SCALRCORE-42022.
+// The 422 carrying MODULE_NAMESPACE_IN_USE gets its own message telling the user to order
+// the workspaces before the link. Other 422s must keep the plain API error. The code is set
+// by _validate_unlinked_environments in fatmouse. See SCALRCORE-42022.
 func TestIsModuleNamespaceInUseError(t *testing.T) {
 	inUse := &clientV2.JSONAPIError{
 		Title: "Invalid Relationship",
+		Code:  "MODULE_NAMESPACE_IN_USE",
 		Detail: "Cannot remove some environment links from the module namespace because" +
 			" modules from this namespace are used in the following workspaces:" +
 			" ws-xxxxxxxxxx (environment: env-xxxxxxxxxx).",
@@ -303,8 +304,13 @@ func TestIsModuleNamespaceInUseError(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "same wording on a different status",
+			name: "same code on a different status",
 			err:  &clientV2.ConflictError{StatusCode: 409, Err: inUse},
+			want: false,
+		},
+		{
+			name: "unprocessable entity without a JSON:API body",
+			err:  &clientV2.UnprocessableEntityError{StatusCode: 422, Message: "nope"},
 			want: false,
 		},
 		{
