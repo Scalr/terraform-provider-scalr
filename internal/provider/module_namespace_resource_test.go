@@ -7,8 +7,10 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
 	"github.com/scalr/go-scalr/v2/scalr/schemas"
 )
@@ -171,6 +173,67 @@ func TestAccScalrModuleNamespace_sharedDropsEnvironments(t *testing.T) {
 	})
 }
 
+// Updating an unrelated attribute must not plan the environment links as unknown: the plan
+// then reads as a mass removal of links the configuration does not manage. See SCALRCORE-42022.
+func TestAccScalrModuleNamespace_SCALRCORE_42022(t *testing.T) {
+	namespaceName := acctest.RandomWithPrefix("test-namespace")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckScalrModuleNamespaceDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccScalrModuleNamespaceLinkedEnvironments(namespaceName, false),
+			},
+			{
+				// The links were created after the namespace, so this step is the first
+				// whose refresh reports them.
+				Config: testAccScalrModuleNamespaceLinkedEnvironments(namespaceName, false),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("scalr_module_namespace.test", "environments.#", "2"),
+				),
+			},
+			{
+				Config: testAccScalrModuleNamespaceLinkedEnvironments(namespaceName, true),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectKnownValue(
+							"scalr_module_namespace.test",
+							tfjsonpath.New("environments"),
+							knownvalue.SetSizeExact(2),
+						),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("scalr_module_namespace.test", "owners.#", "1"),
+					resource.TestCheckResourceAttr("scalr_module_namespace.test", "environments.#", "2"),
+				),
+			},
+			{
+				// Dropping a link and updating the namespace in the same run: the namespace
+				// plans the links it still knows about, while the destroyed link removes one
+				// of them before the update returns.
+				Config: testAccScalrModuleNamespaceOneLinkedEnvironment(namespaceName),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("scalr_module_namespace.test", "owners.#", "0"),
+				),
+			},
+			{
+				Config: testAccScalrModuleNamespaceOneLinkedEnvironment(namespaceName),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("scalr_module_namespace.test", "environments.#", "1"),
+				),
+			},
+		},
+	})
+}
+
 func TestAccScalrModuleNamespace_invalidName(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -256,6 +319,71 @@ resource "scalr_environment" "test" {
 resource "scalr_module_namespace" "test" {
   name      = "%[1]s"
   is_shared = true
+}`, name, defaultAccount)
+}
+
+func testAccScalrModuleNamespaceLinkedEnvironments(name string, withOwner bool) string {
+	owners := ""
+	if withOwner {
+		owners = "owners = [scalr_iam_team.test.id]"
+	}
+
+	return fmt.Sprintf(`
+resource "scalr_environment" "first" {
+  name       = "%[1]s-env-1"
+  account_id = "%[2]s"
+}
+
+resource "scalr_environment" "second" {
+  name       = "%[1]s-env-2"
+  account_id = "%[2]s"
+}
+
+resource "scalr_iam_team" "test" {
+  name  = "%[1]s-team"
+  users = []
+}
+
+resource "scalr_module_namespace" "test" {
+  name = "%[1]s"
+  %[3]s
+}
+
+resource "scalr_module_namespace_environment" "first" {
+  module_namespace_id = scalr_module_namespace.test.id
+  environment_id      = scalr_environment.first.id
+}
+
+resource "scalr_module_namespace_environment" "second" {
+  module_namespace_id = scalr_module_namespace.test.id
+  environment_id      = scalr_environment.second.id
+}`, name, defaultAccount, owners)
+}
+
+func testAccScalrModuleNamespaceOneLinkedEnvironment(name string) string {
+	return fmt.Sprintf(`
+resource "scalr_environment" "first" {
+  name       = "%[1]s-env-1"
+  account_id = "%[2]s"
+}
+
+resource "scalr_environment" "second" {
+  name       = "%[1]s-env-2"
+  account_id = "%[2]s"
+}
+
+resource "scalr_iam_team" "test" {
+  name  = "%[1]s-team"
+  users = []
+}
+
+resource "scalr_module_namespace" "test" {
+  name = "%[1]s"
+}
+
+resource "scalr_module_namespace_environment" "first" {
+  module_namespace_id = scalr_module_namespace.test.id
+  environment_id      = scalr_environment.first.id
 }`, name, defaultAccount)
 }
 

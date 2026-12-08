@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -13,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/scalr/go-scalr/v2/scalr/client"
 	"github.com/scalr/go-scalr/v2/scalr/schemas"
@@ -26,6 +28,12 @@ var (
 	_ resource.Resource                = &moduleNamespaceEnvironmentResource{}
 	_ resource.ResourceWithConfigure   = &moduleNamespaceEnvironmentResource{}
 	_ resource.ResourceWithImportState = &moduleNamespaceEnvironmentResource{}
+)
+
+const (
+	moduleNamespaceInUseMessage        = "modules from this namespace are used in the following workspaces"
+	moduleNamespaceUnlinkRetryTimeout  = time.Minute
+	moduleNamespaceUnlinkRetryInterval = 2 * time.Second
 )
 
 func newModuleNamespaceEnvironmentResource() resource.Resource {
@@ -66,7 +74,12 @@ func (r *moduleNamespaceEnvironmentResource) Schema(
 			" the `environments` attribute of the [`scalr_module_namespace`](module_namespace)" +
 			" resource, not both. Omit `environments` there to leave the links to this resource." +
 			"\n\nThe namespace must not be shared: a shared namespace is available in every" +
-			" environment already.",
+			" environment already." +
+			"\n\n-> **Note** A workspace that is driven by a module from the namespace keeps the" +
+			" link alive: the server refuses the unlink until that workspace is gone. The provider" +
+			" retries the unlink for up to a minute. In a configuration with many such workspaces," +
+			" add `depends_on = [scalr_module_namespace_environment.<name>]` to them so a destroy" +
+			" removes the workspaces before the link instead of waiting on the retry.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -187,16 +200,57 @@ func (r *moduleNamespaceEnvironmentResource) Delete(
 		return
 	}
 
-	err := r.ClientV2.ModuleNamespace.DeleteModuleNamespaceEnvironments(
+	err := r.unlinkEnvironment(
 		ctx,
 		state.ModuleNamespaceID.ValueString(),
 		state.EnvironmentID.ValueString(),
+		moduleNamespaceUnlinkRetryTimeout,
+		moduleNamespaceUnlinkRetryInterval,
 	)
-	// Either the namespace or the environment may already be deleted.
-	if err != nil && !errors.Is(err, client.ErrNotFound) {
+	if err != nil {
 		resp.Diagnostics.AddError("Error unlinking environment from module namespace", err.Error())
-		return
 	}
+}
+
+// unlinkEnvironment unlinks the environment retrying while workspace still uses namespace
+func (r *moduleNamespaceEnvironmentResource) unlinkEnvironment(
+	ctx context.Context,
+	namespaceID, environmentID string,
+	timeout, interval time.Duration,
+) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		err := r.ClientV2.ModuleNamespace.DeleteModuleNamespaceEnvironments(
+			ctx, namespaceID, environmentID,
+		)
+		// Either the namespace or the environment may already be deleted.
+		if err == nil || errors.Is(err, client.ErrNotFound) {
+			return nil
+		}
+		if !isModuleNamespaceInUseError(err) || !time.Now().Before(deadline) {
+			return err
+		}
+
+		tflog.Warn(ctx, "Module namespace is still in use, retrying the unlink", map[string]any{
+			"module_namespace_id": namespaceID,
+			"environment_id":      environmentID,
+			"retry_in":            interval.String(),
+		})
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf(
+				"gave up unlinking environment %q from module namespace %q: %w",
+				environmentID, namespaceID, ctx.Err(),
+			)
+		case <-time.After(interval):
+		}
+	}
+}
+
+func isModuleNamespaceInUseError(err error) bool {
+	return errors.Is(err, client.ErrUnprocessableEntity) &&
+		strings.Contains(err.Error(), moduleNamespaceInUseMessage)
 }
 
 func (r *moduleNamespaceEnvironmentResource) ImportState(
