@@ -9,6 +9,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	clientV2 "github.com/scalr/go-scalr/v2/scalr/client"
 )
 
 func TestAccScalrModuleNamespaceEnvironment_basic(t *testing.T) {
@@ -268,4 +270,61 @@ func testAccCheckScalrModuleNamespaceEnvironmentDestroy(s *terraform.State) erro
 	}
 
 	return nil
+}
+
+// The 422 carrying MODULE_NAMESPACE_IN_USE gets its own message telling the user to order
+// the workspaces before the link. Other 422s must keep the plain API error. The code is set
+// by _validate_unlinked_environments in fatmouse. See SCALRCORE-42022.
+func TestIsModuleNamespaceInUseError(t *testing.T) {
+	inUse := &clientV2.JSONAPIError{
+		Title: "Invalid Relationship",
+		Code:  "MODULE_NAMESPACE_IN_USE",
+		Detail: "Cannot remove some environment links from the module namespace because" +
+			" modules from this namespace are used in the following workspaces:" +
+			" ws-xxxxxxxxxx (environment: env-xxxxxxxxxx).",
+	}
+	shared := &clientV2.JSONAPIError{
+		Title:  "Invalid Relationship",
+		Detail: "Environments can't be specified for a shared module namespace.",
+	}
+
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "modules still in use",
+			err:  &clientV2.UnprocessableEntityError{StatusCode: 422, Err: inUse},
+			want: true,
+		},
+		{
+			name: "another unprocessable entity",
+			err:  &clientV2.UnprocessableEntityError{StatusCode: 422, Err: shared},
+			want: false,
+		},
+		{
+			name: "same code on a different status",
+			err:  &clientV2.ConflictError{StatusCode: 409, Err: inUse},
+			want: false,
+		},
+		{
+			name: "unprocessable entity without a JSON:API body",
+			err:  &clientV2.UnprocessableEntityError{StatusCode: 422, Message: "nope"},
+			want: false,
+		},
+		{
+			name: "not found",
+			err:  &clientV2.NotFoundError{StatusCode: 404},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isModuleNamespaceInUseError(tt.err); got != tt.want {
+				t.Fatalf("expected %t for %q, got %t", tt.want, tt.err, got)
+			}
+		})
+	}
 }

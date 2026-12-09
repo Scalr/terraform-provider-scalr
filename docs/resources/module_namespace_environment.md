@@ -19,6 +19,8 @@ Each link is a separate resource, so an environment can be attached to a shared 
 
 The namespace must not be shared: a shared namespace is available in every environment already.
 
+-> **Note** The server refuses to remove a link while a workspace in that environment is driven by a module from the namespace. Terraform does not see that dependency, so a destroy can delete the link first and fail. Add `depends_on = [scalr_module_namespace_environment.<name>]` to every such workspace.
+
 ## Example Usage
 
 ```terraform
