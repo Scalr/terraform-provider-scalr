@@ -7,7 +7,7 @@ parent:
   uri: provider_resources
 privacy:
   view: public
-position: 44
+position: 46
 ---
 ## Resource: scalr_workspace_remote_state_consumer
 

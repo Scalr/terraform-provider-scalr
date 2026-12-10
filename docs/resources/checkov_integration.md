@@ -7,7 +7,7 @@ parent:
   uri: provider_resources
 privacy:
   view: public
-position: 6
+position: 8
 ---
 ## Resource: scalr_checkov_integration
 

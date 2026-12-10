@@ -1,0 +1,158 @@
+package provider
+
+import (
+	"context"
+	"errors"
+
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/scalr/go-scalr/v2/scalr/client"
+
+	"github.com/scalr/terraform-provider-scalr/internal/framework"
+	"github.com/scalr/terraform-provider-scalr/internal/framework/validation/stringvalidation"
+)
+
+// Compile-time interface checks
+var (
+	_ resource.Resource                = &agentPoolMTLSEnforcementResource{}
+	_ resource.ResourceWithConfigure   = &agentPoolMTLSEnforcementResource{}
+	_ resource.ResourceWithImportState = &agentPoolMTLSEnforcementResource{}
+)
+
+func newAgentPoolMTLSEnforcementResource() resource.Resource {
+	return &agentPoolMTLSEnforcementResource{}
+}
+
+// agentPoolMTLSEnforcementResource turns on mTLS enforcement of an agent pool.
+//
+// TODO: The API changes enforcement only through the enable and disable actions. When
+// `scalr_agent_pool` moves to the Plugin Framework and go-scalr v2, or the API accepts
+// `mtls-enforcement` on create and update, consider an `mtls_enforcement` attribute on the pool.
+type agentPoolMTLSEnforcementResource struct {
+	framework.ResourceWithScalrClient
+}
+
+// agentPoolMTLSEnforcementResourceModel describes the resource data model.
+type agentPoolMTLSEnforcementResourceModel struct {
+	Id          types.String `tfsdk:"id"`
+	AgentPoolID types.String `tfsdk:"agent_pool_id"`
+}
+
+func (r *agentPoolMTLSEnforcementResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_agent_pool_mtls_enforcement"
+}
+
+func (r *agentPoolMTLSEnforcementResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Turns on mTLS enforcement of an agent pool: its agents must present an mTLS client" +
+			" certificate signed by Scalr, see `scalr_agent_pool_mtls_certificate`." +
+			" Enabling it requires that no agents are connected to the pool. Destroying the resource turns" +
+			" enforcement off. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).\n\n" +
+			"A pool token created after enforcement is on points the agent to the mTLS host of the account." +
+			" Reference `agent_pool_id` of this resource from `scalr_agent_pool_token`, so the token is" +
+			" created after it.",
+
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				MarkdownDescription: "The ID of the agent pool.",
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"agent_pool_id": schema.StringAttribute{
+				MarkdownDescription: "The ID of the agent pool, in the format `apool-<RANDOM STRING>`.",
+				Required:            true,
+				Validators: []validator.String{
+					stringvalidation.StringIsNotWhiteSpace(),
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+		},
+	}
+}
+
+func (r *agentPoolMTLSEnforcementResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan agentPoolMTLSEnforcementResourceModel
+
+	// Read plan data
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// A pool that already has enforcement is adopted.
+	err := r.ClientV2.AgentPoolMTLSCertificate.EnableMtlsEnforcement(ctx, plan.AgentPoolID.ValueString())
+	if err != nil && !errors.Is(err, client.ErrConflict) {
+		resp.Diagnostics.AddError("Error enabling mTLS enforcement", err.Error())
+		return
+	}
+
+	plan.Id = plan.AgentPoolID
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+func (r *agentPoolMTLSEnforcementResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	// Get current state
+	var state agentPoolMTLSEnforcementResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	pool, err := r.ClientV2.AgentPool.GetAgentPool(ctx, state.Id.ValueString(), nil)
+	if err != nil {
+		if errors.Is(err, client.ErrNotFound) {
+			resp.State.RemoveResource(ctx)
+			return
+		}
+		resp.Diagnostics.AddError("Error retrieving agent pool", err.Error())
+		return
+	}
+	// Enforcement turned off outside Terraform is turned on again.
+	if !pool.Attributes.MtlsEnforcement {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	state.AgentPoolID = types.StringValue(pool.ID)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+}
+
+// Update is never called: the only attribute requires a replacement.
+func (r *agentPoolMTLSEnforcementResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan agentPoolMTLSEnforcementResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+func (r *agentPoolMTLSEnforcementResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	// Get current state
+	var state agentPoolMTLSEnforcementResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	err := r.ClientV2.AgentPoolMTLSCertificate.DisableMtlsEnforcement(ctx, state.Id.ValueString())
+	if err != nil && !errors.Is(err, client.ErrNotFound) && !errors.Is(err, client.ErrConflict) {
+		resp.Diagnostics.AddError("Error disabling mTLS enforcement", err.Error())
+		return
+	}
+}
+
+func (r *agentPoolMTLSEnforcementResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("agent_pool_id"), req.ID)...)
+}
