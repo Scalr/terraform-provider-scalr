@@ -184,12 +184,14 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # The preview-env action removes a testenv it failed to create.
       - name: Delete Container
         id: delete
         working-directory: fatmouse
-        if: ${{ always() }}
-        run: |
-          python -u clickfile.py te rm --no-wait ${{ steps.create-preview-env.outputs.env_name }}
+        if: ${{ always() && steps.create-preview-env.outcome == 'success' }}
+        env:
+          ENV_NAME: ${{ steps.create-preview-env.outputs.env_name }}
+        run: tacocli te rm --no-wait "$ENV_NAME"
 
   notify:
     name: Notify About Tests Failure
