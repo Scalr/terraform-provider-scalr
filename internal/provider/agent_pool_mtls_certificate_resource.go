@@ -121,20 +121,28 @@ func (r *agentPoolMTLSCertificateResource) Metadata(_ context.Context, req resou
 
 func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Signs a certificate signing request (CSR) for an agent pool and manages the issued" +
-			" mTLS client certificate. Agents of a pool with mTLS enforcement present the certificate" +
-			" when they connect to Scalr. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).\n\n" +
-			"The new certificate is added to the active certificates of the pool. Set `replace_fingerprints`" +
-			" to `true` to revoke the other active certificates when it is signed: agents that use them are" +
-			" rejected at once. With `true`, manage one certificate per pool: two such certificates of one" +
-			" pool, or one plus a certificate signed outside Terraform, revoke each other.\n\n" +
-			"Destroying the resource revokes the certificate. An expired certificate is signed again on the" +
-			" next apply. A revoked certificate stays in state with a warning: Terraform does not sign the" +
-			" same key again, so change `csr_pem` to a CSR of a new key to replace it.\n\n" +
-			"Create the CSR with the `tls` provider (`tls_private_key`, `tls_cert_request`), or on the agent" +
-			" host. A `tls_private_key` stores the private key of the pool in the Terraform state in plain" +
-			" text; to keep it out of state, generate the key and the CSR on the agent host and pass the CSR" +
-			" only. Scalr ignores the CSR subject and sets the agent pool and account in the certificate.",
+		MarkdownDescription: "Signs a certificate signing request (CSR) for an agent pool and manages the issued mTLS client " +
+			"certificate. Agents of a pool with mTLS enforcement (`scalr_agent_pool_mtls_enforcement`) " +
+			"present this certificate when they connect to Scalr. See [Mutual TLS " +
+			"authentication](https://docs.scalr.io/docs/mtls).\n\n" +
+			"Requires the Enterprise plan and the `agent-pools:update` permission on the agent pool.\n\n" +
+			"Lifecycle:\n\n" +
+			"- Creating the resource signs the CSR. The new certificate is added to the active certificates " +
+			"of the pool, unless `replace_fingerprints` is `true`.\n" +
+			"- Changing `agent_pool_id`, `csr_pem` or `not_valid_after` replaces the certificate: Terraform " +
+			"revokes the old certificate, then signs the new one.\n" +
+			"- Destroying the resource revokes the certificate.\n" +
+			"- An expired certificate is signed again on the next apply.\n" +
+			"- A certificate revoked outside Terraform stays in the state, and each plan shows a warning. " +
+			"Terraform does not sign the same key again. To replace the certificate, set `csr_pem` to a CSR " +
+			"of a new key.\n\n" +
+			"To rotate a certificate while agents keep working, add a second " +
+			"`scalr_agent_pool_mtls_certificate` resource for the pool, move the agents to its certificate, " +
+			"and then remove the old resource.\n\n" +
+			"Scalr receives only the CSR. A `tls_private_key` resource stores the private key in the " +
+			"Terraform state in plain text. To keep the key out of the state, generate the key and the CSR " +
+			"on the agent host and set `csr_pem` to the CSR only.\n\n" +
+			"Scalr ignores the CSR subject and sets the agent pool ID and the account ID in the certificate.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -145,7 +153,7 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 				},
 			},
 			"agent_pool_id": schema.StringAttribute{
-				MarkdownDescription: "The ID of the agent pool, in the format `apool-<RANDOM STRING>`.",
+				MarkdownDescription: "The ID of the agent pool, in the format `apool-<RANDOM STRING>`. Changing it replaces the certificate.",
 				Required:            true,
 				Validators: []validator.String{
 					stringvalidation.StringIsNotWhiteSpace(),
@@ -155,8 +163,9 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 				},
 			},
 			"csr_pem": schema.StringAttribute{
-				MarkdownDescription: "The PEM certificate signing request, such as `tls_cert_request.<name>.cert_request_pem`.",
-				Required:            true,
+				MarkdownDescription: "The certificate signing request in PEM format, such as `tls_cert_request.<name>.cert_request_pem`." +
+					" Changing it replaces the certificate.",
+				Required: true,
 				Validators: []validator.String{
 					stringvalidation.StringIsNotWhiteSpace(),
 				},
@@ -166,8 +175,10 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 			},
 			"not_valid_after": schema.StringAttribute{
 				MarkdownDescription: "The time the certificate expires, in RFC 3339 format, such as `2027-12-01T00:00:00Z`." +
-					" Defaults to the certificate lifetime configured in Scalr. Scalr rejects a time beyond its" +
-					" maximum lifetime.",
+					" Scalr stores the time in UTC, in whole seconds. Defaults to the default certificate lifetime" +
+					" of Scalr. Scalr rejects a time outside the allowed lifetime, see" +
+					" [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation)." +
+					" Changing it replaces the certificate.",
 				Optional: true,
 				Computed: true,
 				Validators: []validator.String{
@@ -179,8 +190,11 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 				},
 			},
 			"replace_fingerprints": schema.BoolAttribute{
-				MarkdownDescription: "Whether signing the certificate revokes the other active certificates of the pool." +
-					" Applies only when the certificate is signed. Defaults to `false`.",
+				MarkdownDescription: "Whether signing the certificate revokes the other active certificates of the pool," +
+					" including certificates signed outside Terraform and those of other" +
+					" `scalr_agent_pool_mtls_certificate` resources. Use it to replace a compromised key in one" +
+					" step. Applies only when the certificate is signed: changing it later does not affect any" +
+					" certificate. Defaults to `false`.",
 				Optional: true,
 				Computed: true,
 				Default:  booldefault.StaticBool(false),

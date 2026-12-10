@@ -11,9 +11,18 @@ position: 5
 ---
 ## Resource: scalr_agent_pool_mtls_enforcement
 
-Turns on mTLS enforcement of an agent pool: its agents must present an mTLS client certificate signed by Scalr, see `scalr_agent_pool_mtls_certificate`. Enabling it requires that no online agent of the pool connects without a certificate (Kubernetes worker agents excepted). Destroying the resource turns enforcement off, so manage a pool with one such resource. Creating it fails when the pool already has enforcement: import it instead. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).
+Turns on mTLS enforcement for an agent pool. With enforcement on, agents of the pool must present an mTLS client certificate signed by Scalr, see `scalr_agent_pool_mtls_certificate`. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).
 
-A pool token created after enforcement is on points the agent to the mTLS host of the account. Reference `agent_pool_id` of this resource from `scalr_agent_pool_token`, so a new token is created after it. An existing token keeps the regular host, because the reference does not change its configuration: replace it with `replace_triggered_by` (`lifecycle { replace_triggered_by = [scalr_agent_pool_mtls_enforcement.<name>] }`) and update the agents with the new token.
+Requires the Enterprise plan and the `agent-pools:update` permission on the agent pool.
+
+Lifecycle:
+
+- Creating the resource turns enforcement on. Scalr refuses this while an agent of the pool is online without a certificate. Kubernetes worker agents are not counted.
+- Creating the resource fails when the pool already has enforcement. Import the pool instead.
+- Destroying the resource turns enforcement off, so manage each pool with one resource.
+- When enforcement is turned off outside Terraform, the next apply turns it on again.
+
+Agent pool tokens: a token created while enforcement is on points the agent to the mTLS host of the account. A token created before keeps the regular host. Set `agent_pool_id` of `scalr_agent_pool_token` from this resource, so that Terraform creates the token after enforcement is on. To replace an existing token when enforcement is turned on, add `lifecycle { replace_triggered_by = [scalr_agent_pool_mtls_enforcement.<name>] }` to the token, then give the new token to the agents.
 
 ## Example Usage
 
@@ -26,10 +35,15 @@ resource "scalr_agent_pool_mtls_enforcement" "example" {
   agent_pool_id = scalr_agent_pool.example.id
 }
 
-# Created after enforcement is on, so the agent connects to the mTLS host of the account.
+# Terraform creates the token after enforcement is on, so the token points the agent to the
+# mTLS host of the account. replace_triggered_by also replaces a token that existed before.
 resource "scalr_agent_pool_token" "example" {
   agent_pool_id = scalr_agent_pool_mtls_enforcement.example.agent_pool_id
   description   = "Agent token"
+
+  lifecycle {
+    replace_triggered_by = [scalr_agent_pool_mtls_enforcement.example]
+  }
 }
 ```
 
