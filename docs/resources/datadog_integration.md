@@ -7,7 +7,7 @@ parent:
   uri: provider_resources
 privacy:
   view: public
-position: 7
+position: 9
 ---
 ## Resource: scalr_datadog_integration
 

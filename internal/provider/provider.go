@@ -155,6 +155,8 @@ func (p *scalrProvider) Configure(ctx context.Context, req provider.ConfigureReq
 func (p *scalrProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newAgentPoolTokenResource,
+		newAgentPoolMTLSCertificateResource,
+		newAgentPoolMTLSEnforcementResource,
 		newAssumeServiceAccountPolicyResource,
 		newCheckovIntegrationResource,
 		newDockerIntegrationResource,
