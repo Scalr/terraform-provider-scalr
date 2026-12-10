@@ -30,10 +30,6 @@ func newAgentPoolMTLSEnforcementResource() resource.Resource {
 }
 
 // agentPoolMTLSEnforcementResource turns on mTLS enforcement of an agent pool.
-//
-// TODO: The API changes enforcement only through the enable and disable actions. When
-// `scalr_agent_pool` moves to the Plugin Framework and go-scalr v2, or the API accepts
-// `mtls-enforcement` on create and update, consider an `mtls_enforcement` attribute on the pool.
 type agentPoolMTLSEnforcementResource struct {
 	framework.ResourceWithScalrClient
 }
