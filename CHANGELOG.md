@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **New resource:** `scalr_agent_pool_mtls_certificate` to sign a CSR for an agent pool and manage its mTLS client certificate.
+- **New resource:** `scalr_agent_pool_mtls_enforcement` to require an mTLS client certificate from the agents of a pool.
 - **New resource:** `scalr_module_namespace_environment` to link a single environment to a module namespace as a standalone object ([#587](https://github.com/Scalr/terraform-provider-scalr/pull/587)).
 
 ### Changed

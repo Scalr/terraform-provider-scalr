@@ -7,7 +7,7 @@ parent:
   uri: provider_resources
 privacy:
   view: public
-position: 15
+position: 17
 ---
 ## Resource: scalr_hook
 

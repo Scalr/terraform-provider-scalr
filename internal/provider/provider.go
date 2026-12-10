@@ -157,6 +157,8 @@ func (p *scalrProvider) Resources(_ context.Context) []func() resource.Resource 
 		newAgentPoolTokenResource,
 		newAssumeServiceAccountPolicyResource,
 		newCheckovIntegrationResource,
+		newAgentPoolMTLSCertificateResource,
+		newAgentPoolMTLSEnforcementResource,
 		newDockerIntegrationResource,
 		newDriftDetectionResource,
 		newEnvironmentHookResource,

@@ -7,7 +7,7 @@ parent:
   uri: provider_resources
 privacy:
   view: public
-position: 41
+position: 43
 ---
 ## Resource: scalr_wiz_integration
 
