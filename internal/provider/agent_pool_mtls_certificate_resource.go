@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -46,26 +47,42 @@ type agentPoolMTLSCertificateResourceModel struct {
 	AgentPoolID    types.String `tfsdk:"agent_pool_id"`
 	CSRPEM         types.String `tfsdk:"csr_pem"`
 	NotValidAfter  types.String `tfsdk:"not_valid_after"`
+	ReplaceFingerprints types.Bool `tfsdk:"replace_fingerprints"`
 	CertificatePEM types.String `tfsdk:"certificate_pem"`
 	Fingerprint    types.String `tfsdk:"fingerprint"`
 	SerialNumber   types.String `tfsdk:"serial_number"`
 }
 
 // agentPoolMTLSCertificateResourceModelFromAPI maps the certificate to the model. The API returns
-// the CSR and the certificate PEM only when it signs the CSR, so they come from the prior values.
+// the CSR and the certificate PEM only when it signs the CSR, and does not store
+// replace_fingerprints, so they come from the prior model.
 func agentPoolMTLSCertificateResourceModelFromAPI(
 	cert *schemas.AgentPoolMTLSCertificate,
-	agentPoolID, csrPEM, certificatePEM types.String,
+	prior *agentPoolMTLSCertificateResourceModel,
 ) *agentPoolMTLSCertificateResourceModel {
 	return &agentPoolMTLSCertificateResourceModel{
-		Id:             types.StringValue(cert.ID),
-		AgentPoolID:    agentPoolID,
-		CSRPEM:         csrPEM,
-		NotValidAfter:  types.StringValue(cert.Attributes.NotValidAfter.UTC().Format(time.RFC3339)),
-		CertificatePEM: certificatePEM,
+		Id:                  types.StringValue(cert.ID),
+		AgentPoolID:         prior.AgentPoolID,
+		CSRPEM:              prior.CSRPEM,
+		NotValidAfter:       notValidAfterValue(prior.NotValidAfter, cert.Attributes.NotValidAfter),
+		ReplaceFingerprints: prior.ReplaceFingerprints,
+		CertificatePEM:      prior.CertificatePEM,
 		Fingerprint:    types.StringValue(cert.Attributes.Fingerprint),
 		SerialNumber:   types.StringValue(cert.Attributes.SerialNumber),
 	}
+}
+
+// notValidAfterValue keeps the prior value when it is the same instant as the API time to the
+// second, so a value with an offset or fractional seconds does not change. Otherwise it returns
+// the API time in UTC.
+func notValidAfterValue(prior types.String, apiTime time.Time) types.String {
+	if !prior.IsNull() && !prior.IsUnknown() {
+		if t, err := time.Parse(time.RFC3339, prior.ValueString()); err == nil &&
+			t.Truncate(time.Second).Equal(apiTime.Truncate(time.Second)) {
+			return prior
+		}
+	}
+	return types.StringValue(apiTime.UTC().Format(time.RFC3339))
 }
 
 // certificateFingerprint returns the SHA-256 fingerprint of a PEM certificate as lowercase hex,
@@ -107,9 +124,12 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 		MarkdownDescription: "Signs a certificate signing request (CSR) for an agent pool and manages the issued" +
 			" mTLS client certificate. Agents of a pool with mTLS enforcement present the certificate" +
 			" when they connect to Scalr. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).\n\n" +
-			"The new certificate replaces the active certificates of the pool: agents that use an older" +
-			" certificate are rejected. Destroying the resource revokes the certificate." +
-			" A revoked or expired certificate is created again on the next apply.\n\n" +
+			"The new certificate is added to the active certificates of the pool. Set `replace_fingerprints`" +
+			" to `true` to revoke the other active certificates when it is signed: agents that use them are" +
+			" rejected at once. With `true`, manage one certificate per pool: two such certificates of one" +
+			" pool, or one plus a certificate signed outside Terraform, replace each other on every apply.\n\n" +
+			"Destroying the resource revokes the certificate." +
+			" A revoked, replaced or expired certificate is created again on the next apply.\n\n" +
 			"Create the private key and the CSR with the `tls` provider (`tls_private_key`, `tls_cert_request`)." +
 			" Scalr ignores the CSR subject and sets the agent pool and account in the certificate.",
 
@@ -143,7 +163,8 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 			},
 			"not_valid_after": schema.StringAttribute{
 				MarkdownDescription: "The time the certificate expires, in RFC 3339 format, such as `2027-12-01T00:00:00Z`." +
-					" Defaults to one year after signing. Scalr limits the lifetime.",
+					" Defaults to the certificate lifetime configured in Scalr. Scalr rejects a time beyond its" +
+					" maximum lifetime.",
 				Optional: true,
 				Computed: true,
 				Validators: []validator.String{
@@ -153,6 +174,13 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 					stringplanmodifier.UseStateForUnknown(),
 					stringplanmodifier.RequiresReplace(),
 				},
+			},
+			"replace_fingerprints": schema.BoolAttribute{
+				MarkdownDescription: "Whether signing the certificate revokes the other active certificates of the pool." +
+					" Applies only when the certificate is signed. Defaults to `false`.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
 			},
 			"certificate_pem": schema.StringAttribute{
 				MarkdownDescription: "The PEM client certificate signed by Scalr.",
@@ -188,14 +216,14 @@ func (r *agentPoolMTLSCertificateResource) Create(ctx context.Context, req resou
 		return
 	}
 
-	// A pool keeps one active certificate, so the new one replaces it.
 	opts := schemas.CertificateSigningRequest{
 		Csr:                 plan.CSRPEM.ValueString(),
-		ReplaceFingerprints: true,
+		ReplaceFingerprints: plan.ReplaceFingerprints.ValueBool(),
 	}
 	if !plan.NotValidAfter.IsNull() && !plan.NotValidAfter.IsUnknown() {
-		// The validator checked the format.
-		opts.NotValidAfter, _ = time.Parse(time.RFC3339, plan.NotValidAfter.ValueString())
+		// The validator checked the format. Scalr reads the time as UTC and ignores an offset.
+		notValidAfter, _ := time.Parse(time.RFC3339, plan.NotValidAfter.ValueString())
+		opts.NotValidAfter = notValidAfter.UTC().Truncate(time.Second)
 	}
 
 	agentPoolID := plan.AgentPoolID.ValueString()
@@ -219,23 +247,27 @@ func (r *agentPoolMTLSCertificateResource) Create(ctx context.Context, req resou
 		return
 	}
 
-	// The signing response has no certificate ID.
+	plan.CertificatePEM = types.StringValue(signed.Certificate)
+
+	// The signing response has no certificate ID. When the lookup fails, the state keeps the
+	// fingerprint and the resource is tainted, so the next apply revokes the certificate.
 	cert, err := r.findAgentPoolMTLSCertificate(ctx, agentPoolID, fingerprint)
+	if err == nil && cert == nil {
+		err = fmt.Errorf("the agent pool %s has no certificate with the fingerprint %s", agentPoolID, fingerprint)
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Error retrieving agent pool certificate", err.Error())
-		return
-	}
-	if cert == nil {
-		resp.Diagnostics.AddError(
-			"Error retrieving agent pool certificate",
-			fmt.Sprintf("The agent pool %s has no certificate with the fingerprint %s.", agentPoolID, fingerprint),
-		)
+		plan.Id = types.StringNull()
+		plan.Fingerprint = types.StringValue(fingerprint)
+		plan.SerialNumber = types.StringNull()
+		if plan.NotValidAfter.IsUnknown() {
+			plan.NotValidAfter = types.StringNull()
+		}
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		return
 	}
 
-	resp.Diagnostics.Append(resp.State.Set(ctx, agentPoolMTLSCertificateResourceModelFromAPI(
-		cert, plan.AgentPoolID, plan.CSRPEM, types.StringValue(signed.Certificate),
-	))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, agentPoolMTLSCertificateResourceModelFromAPI(cert, &plan))...)
 }
 
 func (r *agentPoolMTLSCertificateResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -262,12 +294,10 @@ func (r *agentPoolMTLSCertificateResource) Read(ctx context.Context, req resourc
 		return
 	}
 
-	resp.Diagnostics.Append(resp.State.Set(ctx, agentPoolMTLSCertificateResourceModelFromAPI(
-		cert, state.AgentPoolID, state.CSRPEM, state.CertificatePEM,
-	))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, agentPoolMTLSCertificateResourceModelFromAPI(cert, &state))...)
 }
 
-// Update is never called: every configurable attribute requires a replacement.
+// Update only stores replace_fingerprints: it applies when a certificate is signed.
 func (r *agentPoolMTLSCertificateResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan agentPoolMTLSCertificateResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -299,8 +329,9 @@ func (r *agentPoolMTLSCertificateResource) Delete(ctx context.Context, req resou
 		return
 	}
 
+	// Conflict: the certificate was revoked after the lookup.
 	err = r.ClientV2.AgentPoolMTLSCertificate.RevokeMtlsCertificate(ctx, agentPoolID, cert.ID)
-	if err != nil && !errors.Is(err, client.ErrNotFound) {
+	if err != nil && !errors.Is(err, client.ErrNotFound) && !errors.Is(err, client.ErrConflict) {
 		resp.Diagnostics.AddError("Error revoking agent pool certificate", err.Error())
 		return
 	}

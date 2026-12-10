@@ -52,11 +52,15 @@ func (r *agentPoolMTLSEnforcementResource) Schema(_ context.Context, _ resource.
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Turns on mTLS enforcement of an agent pool: its agents must present an mTLS client" +
 			" certificate signed by Scalr, see `scalr_agent_pool_mtls_certificate`." +
-			" Enabling it requires that no agents are connected to the pool. Destroying the resource turns" +
+			" Enabling it requires that no online agent of the pool connects without a certificate" +
+			" (Kubernetes worker agents excepted). Destroying the resource turns" +
 			" enforcement off. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).\n\n" +
 			"A pool token created after enforcement is on points the agent to the mTLS host of the account." +
-			" Reference `agent_pool_id` of this resource from `scalr_agent_pool_token`, so the token is" +
-			" created after it.",
+			" Reference `agent_pool_id` of this resource from `scalr_agent_pool_token`, so a new token is" +
+			" created after it. An existing token keeps the regular host, because the reference does not" +
+			" change its configuration: replace it with `replace_triggered_by`" +
+			" (`lifecycle { replace_triggered_by = [scalr_agent_pool_mtls_enforcement.<name>] }`)" +
+			" and update the agents with the new token.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{

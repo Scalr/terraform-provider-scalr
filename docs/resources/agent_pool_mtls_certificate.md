@@ -13,7 +13,9 @@ position: 4
 
 Signs a certificate signing request (CSR) for an agent pool and manages the issued mTLS client certificate. Agents of a pool with mTLS enforcement present the certificate when they connect to Scalr. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).
 
-The new certificate replaces the active certificates of the pool: agents that use an older certificate are rejected. Destroying the resource revokes the certificate. A revoked or expired certificate is created again on the next apply.
+The new certificate is added to the active certificates of the pool. Set `replace_fingerprints` to `true` to revoke the other active certificates when it is signed: agents that use them are rejected at once. With `true`, manage one certificate per pool: two such certificates of one pool, or one plus a certificate signed outside Terraform, replace each other on every apply.
+
+Destroying the resource revokes the certificate. A revoked, replaced or expired certificate is created again on the next apply.
 
 Create the private key and the CSR with the `tls` provider (`tls_private_key`, `tls_cert_request`). Scalr ignores the CSR subject and sets the agent pool and account in the certificate.
 
@@ -53,7 +55,8 @@ resource "scalr_agent_pool_mtls_certificate" "example" {
 
 ### Optional
 
-- `not_valid_after` (String) The time the certificate expires, in RFC 3339 format, such as `2027-12-01T00:00:00Z`. Defaults to one year after signing. Scalr limits the lifetime.
+- `not_valid_after` (String) The time the certificate expires, in RFC 3339 format, such as `2027-12-01T00:00:00Z`. Defaults to the certificate lifetime configured in Scalr. Scalr rejects a time beyond its maximum lifetime.
+- `replace_fingerprints` (Boolean) Whether signing the certificate revokes the other active certificates of the pool. Applies only when the certificate is signed. Defaults to `false`.
 
 ### Read-Only
 

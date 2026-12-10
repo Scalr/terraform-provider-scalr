@@ -14,6 +14,7 @@ import (
 
 func TestAccScalrAgentPoolMTLSEnforcementResource_basic(t *testing.T) {
 	name := acctest.RandomWithPrefix("test-mtls-pool")
+	var poolID string
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -27,6 +28,7 @@ func TestAccScalrAgentPoolMTLSEnforcementResource_basic(t *testing.T) {
 						"scalr_agent_pool_mtls_enforcement.test", "id", "scalr_agent_pool.test", "id",
 					),
 					testAccCheckScalrAgentPoolMTLSEnforcement("scalr_agent_pool.test", true),
+					testAccStoreAttr("scalr_agent_pool.test", "id", &poolID),
 				),
 			},
 			{
@@ -34,8 +36,27 @@ func TestAccScalrAgentPoolMTLSEnforcementResource_basic(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 			},
+			{
+				// Enforcement turned off outside Terraform is turned on again.
+				PreConfig: func() { testAccDisableAgentPoolMTLSEnforcement(t, poolID) },
+				Config:    testAccScalrAgentPoolMTLSEnforcementConfig(name),
+				Check:     testAccCheckScalrAgentPoolMTLSEnforcement("scalr_agent_pool.test", true),
+			},
+			{
+				// Removing the resource while the pool stays turns enforcement off.
+				Config: testAccScalrAgentPoolMTLSCertificatePoolConfig(name),
+				Check:  testAccCheckScalrAgentPoolMTLSEnforcement("scalr_agent_pool.test", false),
+			},
 		},
 	})
+}
+
+// testAccDisableAgentPoolMTLSEnforcement turns enforcement off outside Terraform.
+func testAccDisableAgentPoolMTLSEnforcement(t *testing.T, agentPoolID string) {
+	t.Helper()
+	if err := createScalrClientV2().AgentPoolMTLSCertificate.DisableMtlsEnforcement(ctx, agentPoolID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func testAccCheckScalrAgentPoolMTLSEnforcement(resId string, want bool) resource.TestCheckFunc {
