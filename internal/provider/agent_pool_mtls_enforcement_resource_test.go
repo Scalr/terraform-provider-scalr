@@ -44,7 +44,7 @@ func TestAccScalrAgentPoolMTLSEnforcementResource_basic(t *testing.T) {
 			},
 			{
 				// Removing the resource while the pool stays turns enforcement off.
-				Config: testAccScalrAgentPoolMTLSCertificatePoolConfig(name),
+				Config: testAccScalrAgentPoolMTLSEnforcementPoolConfig(name),
 				Check:  testAccCheckScalrAgentPoolMTLSEnforcement("scalr_agent_pool.test", false),
 			},
 		},
@@ -109,5 +109,13 @@ resource "scalr_agent_pool" "test" {
 
 resource "scalr_agent_pool_mtls_enforcement" "test" {
   agent_pool_id = scalr_agent_pool.test.id
+}`, name, defaultAccount)
+}
+
+func testAccScalrAgentPoolMTLSEnforcementPoolConfig(name string) string {
+	return fmt.Sprintf(`
+resource "scalr_agent_pool" "test" {
+  name       = %q
+  account_id = %q
 }`, name, defaultAccount)
 }

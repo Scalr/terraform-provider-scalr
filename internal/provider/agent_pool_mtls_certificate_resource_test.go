@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"errors"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -155,18 +155,6 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 			},
 		},
 	})
-}
-
-// testAccStoreAttr stores an attribute of a resource for a later step.
-func testAccStoreAttr(resId, attr string, value *string) resource.TestCheckFunc {
-	return func(s *terraform.State) error {
-		rs, ok := s.RootModule().Resources[resId]
-		if !ok {
-			return fmt.Errorf("Not found: %s", resId)
-		}
-		*value = rs.Primary.Attributes[attr]
-		return nil
-	}
 }
 
 // testAccRevokeAgentPoolMTLSCertificate revokes a certificate outside Terraform.

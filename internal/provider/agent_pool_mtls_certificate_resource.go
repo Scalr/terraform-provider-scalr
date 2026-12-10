@@ -43,14 +43,14 @@ type agentPoolMTLSCertificateResource struct {
 
 // agentPoolMTLSCertificateResourceModel describes the resource data model.
 type agentPoolMTLSCertificateResourceModel struct {
-	Id             types.String `tfsdk:"id"`
-	AgentPoolID    types.String `tfsdk:"agent_pool_id"`
-	CSRPEM         types.String `tfsdk:"csr_pem"`
-	NotValidAfter  types.String `tfsdk:"not_valid_after"`
-	ReplaceFingerprints types.Bool `tfsdk:"replace_fingerprints"`
-	CertificatePEM types.String `tfsdk:"certificate_pem"`
-	Fingerprint    types.String `tfsdk:"fingerprint"`
-	SerialNumber   types.String `tfsdk:"serial_number"`
+	Id                  types.String `tfsdk:"id"`
+	AgentPoolID         types.String `tfsdk:"agent_pool_id"`
+	CSRPEM              types.String `tfsdk:"csr_pem"`
+	NotValidAfter       types.String `tfsdk:"not_valid_after"`
+	ReplaceFingerprints types.Bool   `tfsdk:"replace_fingerprints"`
+	CertificatePEM      types.String `tfsdk:"certificate_pem"`
+	Fingerprint         types.String `tfsdk:"fingerprint"`
+	SerialNumber        types.String `tfsdk:"serial_number"`
 }
 
 // agentPoolMTLSCertificateResourceModelFromAPI maps the certificate to the model. The API returns
@@ -67,8 +67,8 @@ func agentPoolMTLSCertificateResourceModelFromAPI(
 		NotValidAfter:       notValidAfterValue(prior.NotValidAfter, cert.Attributes.NotValidAfter),
 		ReplaceFingerprints: prior.ReplaceFingerprints,
 		CertificatePEM:      prior.CertificatePEM,
-		Fingerprint:    types.StringValue(cert.Attributes.Fingerprint),
-		SerialNumber:   types.StringValue(cert.Attributes.SerialNumber),
+		Fingerprint:         types.StringValue(cert.Attributes.Fingerprint),
+		SerialNumber:        types.StringValue(cert.Attributes.SerialNumber),
 	}
 }
 
