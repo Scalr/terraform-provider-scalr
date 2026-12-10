@@ -89,7 +89,7 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 	var poolID, fingerprint string
 
 	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { testAccPreCheckAgentPoolMTLS(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
 		CheckDestroy:             testAccCheckScalrAgentPoolMTLSCertificateDestroy,
 		Steps: []resource.TestStep{
@@ -249,7 +249,7 @@ func TestAccScalrAgentPoolMTLSCertificateResource_rotation(t *testing.T) {
 	replacing := []testAccAgentPoolCert{{"a", csrA2, false}, {"b", csrB, false}, {"c", csrC, true}}
 
 	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { testAccPreCheckAgentPoolMTLS(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
 		CheckDestroy:             testAccCheckScalrAgentPoolMTLSCertificateDestroy,
 		Steps: []resource.TestStep{

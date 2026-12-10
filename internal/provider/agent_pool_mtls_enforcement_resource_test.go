@@ -18,7 +18,7 @@ func TestAccScalrAgentPoolMTLSEnforcementResource_basic(t *testing.T) {
 	var poolID string
 
 	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { testAccPreCheckAgentPoolMTLS(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
 		CheckDestroy:             testAccCheckScalrAgentPoolMTLSEnforcementDestroy,
 		Steps: []resource.TestStep{
