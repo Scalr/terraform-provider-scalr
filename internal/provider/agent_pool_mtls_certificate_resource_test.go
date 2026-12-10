@@ -82,7 +82,7 @@ func TestNotValidAfterValue(t *testing.T) {
 
 func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 	name := acctest.RandomWithPrefix("test-mtls-pool")
-	csr := testAccAgentPoolCSR(t)
+	csr, csr2 := testAccAgentPoolCSR(t), testAccAgentPoolCSR(t)
 	// An offset tests that the configured spelling is kept. Scalr limits the lifetime, so the
 	// expiry is a few days ahead.
 	notValidAfter := time.Now().Add(72 * time.Hour).In(time.FixedZone("", 2*60*60)).Format(time.RFC3339)
@@ -132,16 +132,21 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 				PlanOnly: true,
 			},
 			{
-				// A certificate revoked outside Terraform is signed again.
+				// A certificate revoked outside Terraform stays in state: the same key is not signed again.
 				PreConfig: func() { testAccRevokeAgentPoolMTLSCertificate(t, poolID, fingerprint) },
 				Config:    testAccScalrAgentPoolMTLSCertificateConfig(name, csr, notValidAfter),
+				PlanOnly:  true,
+			},
+			{
+				// A new CSR replaces the revoked certificate.
+				Config: testAccScalrAgentPoolMTLSCertificateConfig(name, csr2, notValidAfter),
 				Check: func(s *terraform.State) error {
 					revoked := fingerprint
 					if err := testAccStoreAttr("scalr_agent_pool_mtls_certificate.test", "fingerprint", &fingerprint)(s); err != nil {
 						return err
 					}
 					if fingerprint == revoked {
-						return fmt.Errorf("the revoked certificate %s was not signed again", revoked)
+						return fmt.Errorf("the revoked certificate %s was not replaced", revoked)
 					}
 					return nil
 				},
@@ -150,7 +155,7 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 				// Removing the certificate while the pool stays revokes it.
 				Config: testAccScalrAgentPoolMTLSCertificatePoolConfig(name),
 				Check: func(_ *terraform.State) error {
-					return testAccCheckAgentPoolMTLSCertificateInactive(poolID, fingerprint)
+					return testAccCheckAgentPoolMTLSCertificateActive(poolID, fingerprint, false)
 				},
 			},
 		},
@@ -199,29 +204,9 @@ func testAccCheckScalrAgentPoolMTLSCertificateDestroy(s *terraform.State) error 
 		if rs.Type != "scalr_agent_pool_mtls_certificate" {
 			continue
 		}
-		err := testAccCheckAgentPoolMTLSCertificateInactive(rs.Primary.Attributes["agent_pool_id"], rs.Primary.Attributes["fingerprint"])
+		err := testAccCheckAgentPoolMTLSCertificateActive(rs.Primary.Attributes["agent_pool_id"], rs.Primary.Attributes["fingerprint"], false)
 		if err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// testAccCheckAgentPoolMTLSCertificateInactive fails when the certificate is still active.
-func testAccCheckAgentPoolMTLSCertificateInactive(agentPoolID, fingerprint string) error {
-	certs, err := createScalrClientV2().AgentPoolMTLSCertificate.ListMtlsCertificates(
-		ctx, agentPoolID, &agent_pool_mtls_certificate.ListMtlsCertificatesOptions{Query: fingerprint},
-	)
-	if err != nil {
-		// The agent pool is destroyed together with its certificates.
-		if errors.Is(err, client.ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	for _, cert := range certs {
-		if cert.Attributes.Fingerprint == fingerprint && cert.Attributes.Status == schemas.AgentPoolMTLSCertificateStatusActive {
-			return fmt.Errorf("agent pool certificate %s is still active", cert.ID)
 		}
 	}
 	return nil
@@ -275,7 +260,7 @@ func TestAccScalrAgentPoolMTLSCertificateResource_rotation(t *testing.T) {
 					testAccStoreAttr("scalr_agent_pool.test", "id", &poolID),
 					testAccStoreAttr("scalr_agent_pool_mtls_certificate.a", "fingerprint", &fpA),
 					testAccStoreAttr("scalr_agent_pool_mtls_certificate.b", "fingerprint", &fpB),
-					func(_ *terraform.State) error { return testAccCheckAgentPoolMTLSCertificateActive(poolID, fpA) },
+					func(_ *terraform.State) error { return testAccCheckAgentPoolMTLSCertificateActive(poolID, fpA, true) },
 				),
 			},
 			{
@@ -291,24 +276,23 @@ func TestAccScalrAgentPoolMTLSCertificateResource_rotation(t *testing.T) {
 						if fpA2 == fpA {
 							return fmt.Errorf("the certificate %s was not signed again for the new CSR", fpA)
 						}
-						if err := testAccCheckAgentPoolMTLSCertificateInactive(poolID, fpA); err != nil {
+						if err := testAccCheckAgentPoolMTLSCertificateActive(poolID, fpA, false); err != nil {
 							return err
 						}
-						return testAccCheckAgentPoolMTLSCertificateActive(poolID, fpB)
+						return testAccCheckAgentPoolMTLSCertificateActive(poolID, fpB, true)
 					},
 				),
 			},
 			{
-				// A certificate with replace_fingerprints revokes the others, so they are planned again.
-				Config:             testAccScalrAgentPoolMTLSCertificatesConfig(name, replacing),
-				ExpectNonEmptyPlan: true,
+				// A certificate with replace_fingerprints revokes the others. They stay in state.
+				Config: testAccScalrAgentPoolMTLSCertificatesConfig(name, replacing),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("scalr_agent_pool_mtls_certificate.c", "replace_fingerprints", "true"),
 					func(_ *terraform.State) error {
-						if err := testAccCheckAgentPoolMTLSCertificateInactive(poolID, fpA2); err != nil {
+						if err := testAccCheckAgentPoolMTLSCertificateActive(poolID, fpA2, false); err != nil {
 							return err
 						}
-						return testAccCheckAgentPoolMTLSCertificateInactive(poolID, fpB)
+						return testAccCheckAgentPoolMTLSCertificateActive(poolID, fpB, false)
 					},
 				),
 			},
@@ -320,22 +304,6 @@ type testAccAgentPoolCert struct {
 	name                string
 	csr                 string
 	replaceFingerprints bool
-}
-
-// testAccCheckAgentPoolMTLSCertificateActive fails when the certificate is not active.
-func testAccCheckAgentPoolMTLSCertificateActive(agentPoolID, fingerprint string) error {
-	certs, err := createScalrClientV2().AgentPoolMTLSCertificate.ListMtlsCertificates(
-		ctx, agentPoolID, &agent_pool_mtls_certificate.ListMtlsCertificatesOptions{Query: fingerprint},
-	)
-	if err != nil {
-		return err
-	}
-	for _, cert := range certs {
-		if cert.Attributes.Fingerprint == fingerprint && cert.Attributes.Status == schemas.AgentPoolMTLSCertificateStatusActive {
-			return nil
-		}
-	}
-	return fmt.Errorf("agent pool %s has no active certificate with the fingerprint %s", agentPoolID, fingerprint)
 }
 
 func testAccScalrAgentPoolMTLSCertificatesConfig(name string, certs []testAccAgentPoolCert) string {
@@ -351,4 +319,28 @@ resource "scalr_agent_pool_mtls_certificate" %q {
 }`, c.name, c.replaceFingerprints, c.csr)
 	}
 	return config
+}
+
+// testAccCheckAgentPoolMTLSCertificateActive fails when the certificate is not in the wanted state.
+// A pool that no longer exists has no active certificates.
+func testAccCheckAgentPoolMTLSCertificateActive(agentPoolID, fingerprint string, want bool) error {
+	certs, err := createScalrClientV2().AgentPoolMTLSCertificate.ListMtlsCertificates(
+		ctx, agentPoolID, &agent_pool_mtls_certificate.ListMtlsCertificatesOptions{Query: fingerprint},
+	)
+	if errors.Is(err, client.ErrNotFound) && !want {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	active := false
+	for _, cert := range certs {
+		if cert.Attributes.Fingerprint == fingerprint && cert.Attributes.Status == schemas.AgentPoolMTLSCertificateStatusActive {
+			active = true
+		}
+	}
+	if active != want {
+		return fmt.Errorf("agent pool %s certificate %s: active is %t, want %t", agentPoolID, fingerprint, active, want)
+	}
+	return nil
 }

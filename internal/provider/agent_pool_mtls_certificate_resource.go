@@ -127,11 +127,14 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 			"The new certificate is added to the active certificates of the pool. Set `replace_fingerprints`" +
 			" to `true` to revoke the other active certificates when it is signed: agents that use them are" +
 			" rejected at once. With `true`, manage one certificate per pool: two such certificates of one" +
-			" pool, or one plus a certificate signed outside Terraform, replace each other on every apply.\n\n" +
-			"Destroying the resource revokes the certificate." +
-			" A revoked, replaced or expired certificate is created again on the next apply.\n\n" +
-			"Create the private key and the CSR with the `tls` provider (`tls_private_key`, `tls_cert_request`)." +
-			" Scalr ignores the CSR subject and sets the agent pool and account in the certificate.",
+			" pool, or one plus a certificate signed outside Terraform, revoke each other.\n\n" +
+			"Destroying the resource revokes the certificate. An expired certificate is signed again on the" +
+			" next apply. A revoked certificate stays in state with a warning: Terraform does not sign the" +
+			" same key again, so change `csr_pem` to a CSR of a new key to replace it.\n\n" +
+			"Create the CSR with the `tls` provider (`tls_private_key`, `tls_cert_request`), or on the agent" +
+			" host. A `tls_private_key` stores the private key of the pool in the Terraform state in plain" +
+			" text; to keep it out of state, generate the key and the CSR on the agent host and pass the CSR" +
+			" only. Scalr ignores the CSR subject and sets the agent pool and account in the certificate.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -288,10 +291,21 @@ func (r *agentPoolMTLSCertificateResource) Read(ctx context.Context, req resourc
 		resp.Diagnostics.AddError("Error retrieving agent pool certificate", err.Error())
 		return
 	}
-	// A revoked or expired certificate no longer works, so it is created again.
-	if cert == nil || cert.Attributes.Status != schemas.AgentPoolMTLSCertificateStatusActive {
+	// An expired certificate is signed again. A revoked one is kept: it may have been revoked
+	// because the key leaked, so only a new CSR replaces it.
+	if cert == nil || cert.Attributes.Status == schemas.AgentPoolMTLSCertificateStatusExpired {
 		resp.State.RemoveResource(ctx)
 		return
+	}
+	if cert.Attributes.Status == schemas.AgentPoolMTLSCertificateStatusRevoked {
+		resp.Diagnostics.AddWarning(
+			"Agent pool certificate is revoked",
+			fmt.Sprintf(
+				"The certificate %s of the agent pool %s is revoked, and agents cannot use it."+
+					" Change csr_pem to a CSR of a new key to sign a new certificate.",
+				cert.ID, state.AgentPoolID.ValueString(),
+			),
+		)
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, agentPoolMTLSCertificateResourceModelFromAPI(cert, &state))...)

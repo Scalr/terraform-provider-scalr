@@ -3,6 +3,7 @@ package provider
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -30,6 +31,15 @@ func TestAccScalrAgentPoolMTLSEnforcementResource_basic(t *testing.T) {
 					testAccCheckScalrAgentPoolMTLSEnforcement("scalr_agent_pool.test", true),
 					testAccStoreAttr("scalr_agent_pool.test", "id", &poolID),
 				),
+			},
+			{
+				// A second resource for the pool fails instead of sharing it.
+				Config: testAccScalrAgentPoolMTLSEnforcementConfig(name) + `
+
+resource "scalr_agent_pool_mtls_enforcement" "duplicate" {
+  agent_pool_id = scalr_agent_pool_mtls_enforcement.test.agent_pool_id
+}`,
+				ExpectError: regexp.MustCompile("already has mTLS enforcement"),
 			},
 			{
 				ResourceName:      "scalr_agent_pool_mtls_enforcement.test",

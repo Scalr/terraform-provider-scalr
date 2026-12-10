@@ -13,11 +13,11 @@ position: 4
 
 Signs a certificate signing request (CSR) for an agent pool and manages the issued mTLS client certificate. Agents of a pool with mTLS enforcement present the certificate when they connect to Scalr. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).
 
-The new certificate is added to the active certificates of the pool. Set `replace_fingerprints` to `true` to revoke the other active certificates when it is signed: agents that use them are rejected at once. With `true`, manage one certificate per pool: two such certificates of one pool, or one plus a certificate signed outside Terraform, replace each other on every apply.
+The new certificate is added to the active certificates of the pool. Set `replace_fingerprints` to `true` to revoke the other active certificates when it is signed: agents that use them are rejected at once. With `true`, manage one certificate per pool: two such certificates of one pool, or one plus a certificate signed outside Terraform, revoke each other.
 
-Destroying the resource revokes the certificate. A revoked, replaced or expired certificate is created again on the next apply.
+Destroying the resource revokes the certificate. An expired certificate is signed again on the next apply. A revoked certificate stays in state with a warning: Terraform does not sign the same key again, so change `csr_pem` to a CSR of a new key to replace it.
 
-Create the private key and the CSR with the `tls` provider (`tls_private_key`, `tls_cert_request`). Scalr ignores the CSR subject and sets the agent pool and account in the certificate.
+Create the CSR with the `tls` provider (`tls_private_key`, `tls_cert_request`), or on the agent host. A `tls_private_key` stores the private key of the pool in the Terraform state in plain text; to keep it out of state, generate the key and the CSR on the agent host and pass the CSR only. Scalr ignores the CSR subject and sets the agent pool and account in the certificate.
 
 ## Example Usage
 
@@ -26,6 +26,8 @@ resource "scalr_agent_pool" "example" {
   name = "agent-pool-name"
 }
 
+# The private key is stored in the Terraform state in plain text. To keep it out of state,
+# generate the key and the CSR on the agent host and pass the CSR only.
 resource "tls_private_key" "agent" {
   algorithm   = "ECDSA"
   ecdsa_curve = "P256"

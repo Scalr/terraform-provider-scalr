@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -50,7 +51,8 @@ func (r *agentPoolMTLSEnforcementResource) Schema(_ context.Context, _ resource.
 			" certificate signed by Scalr, see `scalr_agent_pool_mtls_certificate`." +
 			" Enabling it requires that no online agent of the pool connects without a certificate" +
 			" (Kubernetes worker agents excepted). Destroying the resource turns" +
-			" enforcement off. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).\n\n" +
+			" enforcement off, so manage a pool with one such resource. Creating it fails when the pool" +
+			" already has enforcement: import it instead. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).\n\n" +
 			"A pool token created after enforcement is on points the agent to the mTLS host of the account." +
 			" Reference `agent_pool_id` of this resource from `scalr_agent_pool_token`, so a new token is" +
 			" created after it. An existing token keeps the regular host, because the reference does not" +
@@ -89,9 +91,22 @@ func (r *agentPoolMTLSEnforcementResource) Create(ctx context.Context, req resou
 		return
 	}
 
-	// A pool that already has enforcement is adopted.
+	// A pool that already has enforcement may be managed elsewhere, and destroying this resource
+	// would turn enforcement off for it.
 	err := r.ClientV2.AgentPoolMTLSCertificate.EnableMtlsEnforcement(ctx, plan.AgentPoolID.ValueString())
-	if err != nil && !errors.Is(err, client.ErrConflict) {
+	if errors.Is(err, client.ErrConflict) {
+		resp.Diagnostics.AddError(
+			"Error enabling mTLS enforcement",
+			fmt.Sprintf(
+				"The agent pool %s already has mTLS enforcement. Import it with"+
+					" `terraform import scalr_agent_pool_mtls_enforcement.<name> %[1]s`, and manage it"+
+					" with one resource only.",
+				plan.AgentPoolID.ValueString(),
+			),
+		)
+		return
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error enabling mTLS enforcement", err.Error())
 		return
 	}

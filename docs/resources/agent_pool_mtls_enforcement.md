@@ -11,7 +11,7 @@ position: 5
 ---
 ## Resource: scalr_agent_pool_mtls_enforcement
 
-Turns on mTLS enforcement of an agent pool: its agents must present an mTLS client certificate signed by Scalr, see `scalr_agent_pool_mtls_certificate`. Enabling it requires that no online agent of the pool connects without a certificate (Kubernetes worker agents excepted). Destroying the resource turns enforcement off. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).
+Turns on mTLS enforcement of an agent pool: its agents must present an mTLS client certificate signed by Scalr, see `scalr_agent_pool_mtls_certificate`. Enabling it requires that no online agent of the pool connects without a certificate (Kubernetes worker agents excepted). Destroying the resource turns enforcement off, so manage a pool with one such resource. Creating it fails when the pool already has enforcement: import it instead. See [Mutual TLS authentication](https://docs.scalr.io/docs/mtls).
 
 A pool token created after enforcement is on points the agent to the mTLS host of the account. Reference `agent_pool_id` of this resource from `scalr_agent_pool_token`, so a new token is created after it. An existing token keeps the regular host, because the reference does not change its configuration: replace it with `replace_triggered_by` (`lifecycle { replace_triggered_by = [scalr_agent_pool_mtls_enforcement.<name>] }`) and update the agents with the new token.
 

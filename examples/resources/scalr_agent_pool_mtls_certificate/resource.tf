@@ -2,6 +2,8 @@ resource "scalr_agent_pool" "example" {
   name = "agent-pool-name"
 }
 
+# The private key is stored in the Terraform state in plain text. To keep it out of state,
+# generate the key and the CSR on the agent host and pass the CSR only.
 resource "tls_private_key" "agent" {
   algorithm   = "ECDSA"
   ecdsa_curve = "P256"
