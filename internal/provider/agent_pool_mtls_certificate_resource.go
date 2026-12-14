@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -28,8 +28,9 @@ import (
 
 // Compile-time interface checks
 var (
-	_ resource.Resource              = &agentPoolMTLSCertificateResource{}
-	_ resource.ResourceWithConfigure = &agentPoolMTLSCertificateResource{}
+	_ resource.Resource               = &agentPoolMTLSCertificateResource{}
+	_ resource.ResourceWithConfigure  = &agentPoolMTLSCertificateResource{}
+	_ resource.ResourceWithModifyPlan = &agentPoolMTLSCertificateResource{}
 )
 
 func newAgentPoolMTLSCertificateResource() resource.Resource {
@@ -88,8 +89,8 @@ func notValidAfterValue(prior types.String, apiTime time.Time) types.String {
 // certificateFingerprint returns the SHA-256 fingerprint of a PEM certificate as lowercase hex,
 // the form the API stores.
 func certificateFingerprint(certificatePEM string) (string, error) {
-	block, _ := pem.Decode([]byte(certificatePEM))
-	if block == nil {
+	block := stringvalidation.DecodeSignedPEM(certificatePEM)
+	if block == nil || block.Type != "CERTIFICATE" {
 		return "", errors.New("the signed certificate is not in PEM format")
 	}
 	sum := sha256.Sum256(block.Bytes)
@@ -132,7 +133,8 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 			"- Changing `agent_pool_id`, `csr_pem` or `not_valid_after` replaces the certificate: Terraform " +
 			"revokes the old certificate, then signs the new one.\n" +
 			"- Destroying the resource revokes the certificate.\n" +
-			"- An expired certificate is signed again on the next apply.\n" +
+			"- With the default lifetime, Terraform signs an expired certificate again on the next apply. " +
+			"If you set `not_valid_after`, update it to a future time before applying.\n" +
 			"- A certificate revoked outside Terraform stays in the state, and each plan shows a warning. " +
 			"Terraform does not sign the same key again. To replace the certificate, set `csr_pem` to a CSR " +
 			"of a new key.\n\n" +
@@ -167,14 +169,14 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 					" Changing it replaces the certificate.",
 				Required: true,
 				Validators: []validator.String{
-					stringvalidation.StringIsNotWhiteSpace(),
+					stringvalidation.StringIsValidCSR(),
 				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"not_valid_after": schema.StringAttribute{
-				MarkdownDescription: "The time the certificate expires, in RFC 3339 format, such as `2027-12-01T00:00:00Z`." +
+				MarkdownDescription: "A future expiry time in RFC 3339 format, such as `2027-12-01T00:00:00Z`." +
 					" Scalr stores the time in UTC, in whole seconds. Defaults to the default certificate lifetime" +
 					" of Scalr. Scalr rejects a time outside the allowed lifetime, see" +
 					" [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation)." +
@@ -224,6 +226,40 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 	}
 }
 
+func certificateExpiry(value string) (time.Time, error) {
+	expiry, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, err
+	}
+	expiry = expiry.UTC().Truncate(time.Second)
+	if !expiry.After(time.Now()) {
+		return time.Time{}, errors.New("not_valid_after must be in the future")
+	}
+	return expiry, nil
+}
+
+func (r *agentPoolMTLSCertificateResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Check replacements before Terraform revokes the old certificate. During
+	// destroy, refresh can already have removed an expired certificate from state.
+	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+		return
+	}
+	var config, plan, state agentPoolMTLSCertificateResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || config.NotValidAfter.IsNull() || config.NotValidAfter.IsUnknown() {
+		return
+	}
+	if plan.AgentPoolID.Equal(state.AgentPoolID) && plan.CSRPEM.Equal(state.CSRPEM) &&
+		plan.NotValidAfter.Equal(state.NotValidAfter) {
+		return
+	}
+	if _, err := certificateExpiry(config.NotValidAfter.ValueString()); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("not_valid_after"), "Invalid certificate expiry", err.Error())
+	}
+}
+
 func (r *agentPoolMTLSCertificateResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan agentPoolMTLSCertificateResourceModel
 
@@ -238,9 +274,12 @@ func (r *agentPoolMTLSCertificateResource) Create(ctx context.Context, req resou
 		ReplaceFingerprints: plan.ReplaceFingerprints.ValueBool(),
 	}
 	if !plan.NotValidAfter.IsNull() && !plan.NotValidAfter.IsUnknown() {
-		// The validator checked the format. Scalr reads the time as UTC and ignores an offset.
-		notValidAfter, _ := time.Parse(time.RFC3339, plan.NotValidAfter.ValueString())
-		opts.NotValidAfter = notValidAfter.UTC().Truncate(time.Second)
+		notValidAfter, err := certificateExpiry(plan.NotValidAfter.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("not_valid_after"), "Invalid certificate expiry", err.Error())
+			return
+		}
+		opts.NotValidAfter = notValidAfter
 	}
 
 	agentPoolID := plan.AgentPoolID.ValueString()

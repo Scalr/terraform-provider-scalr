@@ -13,6 +13,29 @@ import (
 	"github.com/scalr/go-scalr/v2/scalr/client"
 )
 
+func TestAgentPoolMTLSProbeResult(t *testing.T) {
+	for _, tt := range []struct {
+		detail string
+		skip   bool
+	}{
+		{"mTLS enforcement is not available for your account.", true},
+		{"The Scalr platform has no mTLS endpoint configured.", true},
+		{"Invalid agent pool.", false},
+	} {
+		t.Run(tt.detail, func(t *testing.T) {
+			err := &client.UnprocessableEntityError{Err: &client.JSONAPIError{Detail: tt.detail}}
+			reason, got := agentPoolMTLSProbeResult(err)
+			if tt.skip {
+				if got != nil || reason != tt.detail {
+					t.Errorf("expected skip reason, got %q, %v", reason, got)
+				}
+			} else if !errors.Is(got, err) || reason != "" {
+				t.Errorf("expected probe error, got %q, %v", reason, got)
+			}
+		})
+	}
+}
+
 func TestAccScalrAgentPoolMTLSEnforcementResource_basic(t *testing.T) {
 	name := acctest.RandomWithPrefix("test-mtls-pool")
 	var poolID string

@@ -60,10 +60,7 @@ func testAccStoreAttr(resId, attr string, value *string) resource.TestCheckFunc 
 	}
 }
 
-// testAccAgentPoolMTLSUnavailable probes once whether the account can enable mTLS enforcement.
-// It returns the reason when it cannot. The account quota is not in the public API, so the probe
-// enables enforcement on a new agent pool: with no agents, a 422 means that the account lacks the
-// quota or that Scalr has no mTLS endpoint.
+// The public API does not expose the mTLS quota, so probe a new pool once per test run.
 var testAccAgentPoolMTLSUnavailable = sync.OnceValues(func() (string, error) {
 	scalrClient := createScalrClientV2()
 	pool, err := scalrClient.AgentPool.CreateAgentPool(ctx, &schemas.AgentPoolRequest{
@@ -74,14 +71,23 @@ var testAccAgentPoolMTLSUnavailable = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("creating the probe agent pool: %w", err)
 	}
-	defer func() { _ = scalrClient.AgentPool.DeleteAgentPool(ctx, pool.ID) }()
-
 	err = scalrClient.AgentPoolMTLSCertificate.EnableMtlsEnforcement(ctx, pool.ID)
-	if errors.Is(err, client.ErrUnprocessableEntity) {
-		return err.Error(), nil
+	if cleanupErr := scalrClient.AgentPool.DeleteAgentPool(ctx, pool.ID); cleanupErr != nil {
+		return "", errors.Join(err, fmt.Errorf("deleting the probe agent pool %s: %w", pool.ID, cleanupErr))
+	}
+	return agentPoolMTLSProbeResult(err)
+})
+
+func agentPoolMTLSProbeResult(err error) (string, error) {
+	var apiErr *client.JSONAPIError
+	if errors.Is(err, client.ErrUnprocessableEntity) && errors.As(err, &apiErr) {
+		switch apiErr.Detail {
+		case "mTLS enforcement is not available for your account.", "The Scalr platform has no mTLS endpoint configured.":
+			return apiErr.Detail, nil
+		}
 	}
 	return "", err
-})
+}
 
 // testAccPreCheckAgentPoolMTLS skips the test when the account cannot enable mTLS enforcement.
 func testAccPreCheckAgentPoolMTLS(t *testing.T) {

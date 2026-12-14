@@ -8,25 +8,38 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
+	"github.com/scalr/go-scalr/v2/scalr"
 	"github.com/scalr/go-scalr/v2/scalr/client"
 	"github.com/scalr/go-scalr/v2/scalr/ops/agent_pool_mtls_certificate"
 	"github.com/scalr/go-scalr/v2/scalr/schemas"
 )
 
-func TestCertificateFingerprint(t *testing.T) {
+func testAgentPoolCertificate(t *testing.T) []byte {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +54,11 @@ func TestCertificateFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return der
+}
+
+func TestCertificateFingerprint(t *testing.T) {
+	der := testAgentPoolCertificate(t)
 	sum := sha256.Sum256(der)
 
 	got, err := certificateFingerprint(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
@@ -53,6 +71,128 @@ func TestCertificateFingerprint(t *testing.T) {
 
 	if _, err := certificateFingerprint("not a certificate"); err == nil {
 		t.Error("certificateFingerprint() returned no error for a value that is not PEM")
+	}
+	for _, block := range []*pem.Block{
+		{Type: "CERTIFICATE REQUEST", Bytes: der},
+		{Type: "CERTIFICATE", Bytes: []byte("invalid DER")},
+	} {
+		if _, err := certificateFingerprint(string(pem.EncodeToMemory(block))); err == nil {
+			t.Errorf("accepted invalid %s", block.Type)
+		}
+	}
+}
+
+func TestAgentPoolMTLSCertificateValidation(t *testing.T) {
+	var resp frameworkresource.SchemaResponse
+	(&agentPoolMTLSCertificateResource{}).Schema(t.Context(), frameworkresource.SchemaRequest{}, &resp)
+	csr := testAccAgentPoolCSR(t)
+	block, _ := pem.Decode([]byte(csr))
+	block.Bytes[len(block.Bytes)-1] ^= 1
+	// LibreSSL can encode P-256 parameters explicitly instead of naming the curve.
+	const explicitCurveCSR = `-----BEGIN CERTIFICATE REQUEST-----
+MIIBvzCCAWUCAQAwDzENMAsGA1UEAwwEdGVzdDCCAUswggEDBgcqhkjOPQIBMIH3
+AgEBMCwGByqGSM49AQECIQD/////AAAAAQAAAAAAAAAAAAAAAP//////////////
+/zBbBCD/////AAAAAQAAAAAAAAAAAAAAAP///////////////AQgWsY12Ko6k+ez
+671VdpiGvGUdBrDMU7D2O848PifSYEsDFQDEnTYIhucEk2pmeOETnSa3gZ9+kARB
+BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+e
+FivOM1drMV7Oy7ZAaDe/UfUCIQD/////AAAAAP//////////vOb6racXnoTzucrC
+/GMlUQIBAQNCAATw9stxsC4gTbptcjSSt4MBP3AxCVNmrb3ZWwZhESnmYrHxOwGA
+XB7YlJ9uqpV48CsqsY7ze5rqVMQeAkeiJFDToAAwCgYIKoZIzj0EAwIDSAAwRQIh
+AMXTbVj2mcmlBBsXmbvrw84Bsg4k6Fn7za1kKFOTvyj7AiAPAas5eiJCGopdPRT9
+ICqJAZlRsJ7A6gpnEVA8GhORdA==
+-----END CERTIFICATE REQUEST-----
+`
+
+	for _, tt := range []struct {
+		name, attribute string
+		value           types.String
+		wantError       bool
+	}{
+		{"valid CSR", "csr_pem", types.StringValue(csr), false},
+		{"explicit EC parameters", "csr_pem", types.StringValue(explicitCurveCSR), false},
+		{"unknown CSR", "csr_pem", types.StringUnknown(), false},
+		{"invalid DER", "csr_pem", types.StringValue("-----BEGIN CERTIFICATE REQUEST-----\nYWJj\n-----END CERTIFICATE REQUEST-----"), true},
+		{"malformed CSR", "csr_pem", types.StringValue("not PEM"), true},
+		{"invalid signature", "csr_pem", types.StringValue(string(pem.EncodeToMemory(block))), true},
+		{"default lifetime", "not_valid_after", types.StringNull(), false},
+		{"unknown expiry", "not_valid_after", types.StringUnknown(), false},
+		{"future expiry", "not_valid_after", types.StringValue("2099-12-01T02:00:00.5+02:00"), false},
+		{"malformed expiry", "not_valid_after", types.StringValue("tomorrow"), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			attr := resp.Schema.Attributes[tt.attribute].(schema.StringAttribute)
+			req := validator.StringRequest{Path: path.Root(tt.attribute), ConfigValue: tt.value}
+			var result validator.StringResponse
+			for _, v := range attr.Validators {
+				v.ValidateString(t.Context(), req, &result)
+			}
+			if result.Diagnostics.HasError() != tt.wantError {
+				t.Fatalf("want error %t, got %v", tt.wantError, result.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestAgentPoolMTLSCertificateExpiryPlan(t *testing.T) {
+	ctx := t.Context()
+	r := &agentPoolMTLSCertificateResource{}
+	var schemaResp frameworkresource.SchemaResponse
+	r.Schema(ctx, frameworkresource.SchemaRequest{}, &schemaResp)
+	past := types.StringValue("2000-01-01T00:00:00Z")
+	prior := tfsdk.State{Schema: schemaResp.Schema}
+	if diags := prior.Set(ctx, &agentPoolMTLSCertificateResourceModel{
+		AgentPoolID:         types.StringValue("apool-test"),
+		CSRPEM:              types.StringValue("original CSR"),
+		NotValidAfter:       past,
+		ReplaceFingerprints: types.BoolValue(false),
+	}); diags.HasError() {
+		t.Fatal(diags)
+	}
+
+	for _, tt := range []struct {
+		name, attribute string
+		value           attr.Value
+		wantError       bool
+	}{
+		{"unchanged past expiry", "not_valid_after", past, false},
+		{"update without signing", "replace_fingerprints", types.BoolValue(true), false},
+		{"different pool", "agent_pool_id", types.StringValue("apool-other"), true},
+		{"new CSR", "csr_pem", types.StringValue("new CSR"), true},
+		{"default", "not_valid_after", types.StringNull(), false},
+		{"unknown", "not_valid_after", types.StringUnknown(), false},
+		{"future", "not_valid_after", types.StringValue("2099-01-01T02:00:00.5+02:00"), false},
+		{"changed past expiry", "not_valid_after", types.StringValue("2001-01-01T00:00:00Z"), true},
+		{"zero", "not_valid_after", types.StringValue("0001-01-01T00:00:00Z"), true},
+		{"destroy after expiry", "", nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := prior
+			plan := tfsdk.Plan(prior)
+			if tt.value == nil {
+				plan.Raw = tftypes.NewValue(plan.Raw.Type(), nil)
+			} else if diags := plan.SetAttribute(ctx, path.Root(tt.attribute), tt.value); diags.HasError() {
+				t.Fatal(diags)
+			}
+			cfg := tfsdk.Config(plan)
+			var resp frameworkresource.ModifyPlanResponse
+			r.ModifyPlan(ctx, frameworkresource.ModifyPlanRequest{Config: cfg, State: state, Plan: plan}, &resp)
+			if resp.Diagnostics.HasError() != tt.wantError {
+				t.Errorf("want error %t, got %v", tt.wantError, resp.Diagnostics)
+			}
+			if tt.wantError {
+				state.Raw = tftypes.NewValue(plan.Raw.Type(), nil)
+				var refresh frameworkresource.ModifyPlanResponse
+				r.ModifyPlan(ctx, frameworkresource.ModifyPlanRequest{Config: cfg, State: state, Plan: plan}, &refresh)
+				if refresh.Diagnostics.HasError() {
+					t.Fatalf("unexpected error after refresh removed the expired certificate: %v", refresh.Diagnostics)
+				}
+				var create frameworkresource.CreateResponse
+				r.Create(ctx, frameworkresource.CreateRequest{Plan: plan}, &create)
+				if !create.Diagnostics.HasError() {
+					t.Error("expected create to reject the past expiry")
+				}
+			}
+		})
 	}
 }
 
@@ -80,6 +220,81 @@ func TestNotValidAfterValue(t *testing.T) {
 	}
 }
 
+func TestAgentPoolMTLSCertificateLookupFailure(t *testing.T) {
+	der := testAgentPoolCertificate(t)
+	certificate := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256(der))
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /agent-pools/apool-test/actions/sign-csr", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if _, ok := body["not-valid-after"]; ok {
+			t.Error("unexpected expiry for default lifetime")
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]string{"certificate": certificate})
+	})
+	lookups := 0
+	mux.HandleFunc("GET /agent-pools/apool-test/mtls-certificates", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("query") != fingerprint {
+			t.Errorf("unexpected query: %s", r.URL.RawQuery)
+		}
+		lookups++
+		if lookups == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fmt.Fprintf(w, `{"data":[{"id":"apcert-test","attributes":{"fingerprint":%q,"status":"active"}}]}`, fingerprint)
+	})
+	revoked := false
+	mux.HandleFunc("POST /agent-pools/apool-test/mtls-certificates/apcert-test/actions/revoke", func(w http.ResponseWriter, r *http.Request) {
+		revoked = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	ctx := t.Context()
+	r := &agentPoolMTLSCertificateResource{}
+	r.ClientV2 = &scalr.Client{
+		AgentPoolMTLSCertificate: agent_pool_mtls_certificate.New(client.NewHTTPClient(server.URL, "test")),
+	}
+	var schemaResp frameworkresource.SchemaResponse
+	r.Schema(ctx, frameworkresource.SchemaRequest{}, &schemaResp)
+	plan := tfsdk.Plan{Schema: schemaResp.Schema}
+	data := agentPoolMTLSCertificateResourceModel{
+		AgentPoolID:         types.StringValue("apool-test"),
+		CSRPEM:              types.StringValue(testAccAgentPoolCSR(t)),
+		ReplaceFingerprints: types.BoolValue(false),
+		NotValidAfter:       types.StringUnknown(),
+		Id:                  types.StringUnknown(),
+		Fingerprint:         types.StringUnknown(),
+		SerialNumber:        types.StringUnknown(),
+		CertificatePEM:      types.StringUnknown(),
+	}
+	if diags := plan.Set(ctx, &data); diags.HasError() {
+		t.Fatal(diags)
+	}
+	create := frameworkresource.CreateResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	r.Create(ctx, frameworkresource.CreateRequest{Plan: plan}, &create)
+	if !create.Diagnostics.HasError() {
+		t.Fatal("expected a certificate lookup error")
+	}
+	var state agentPoolMTLSCertificateResourceModel
+	if diags := create.State.Get(ctx, &state); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if state.Fingerprint.ValueString() != fingerprint || !state.Id.IsNull() || !state.SerialNumber.IsNull() || !state.NotValidAfter.IsNull() {
+		t.Fatal("expected a fingerprint and null metadata after a failed lookup")
+	}
+	var del frameworkresource.DeleteResponse
+	r.Delete(ctx, frameworkresource.DeleteRequest{State: create.State}, &del)
+	if del.Diagnostics.HasError() || !revoked {
+		t.Fatalf("expected the issued certificate to be revoked: %v", del.Diagnostics)
+	}
+}
+
 func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 	name := acctest.RandomWithPrefix("test-mtls-pool")
 	csr, csr2 := testAccAgentPoolCSR(t), testAccAgentPoolCSR(t)
@@ -95,6 +310,7 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccScalrAgentPoolMTLSCertificateConfig(name, csr, "tomorrow"),
+				PlanOnly:    true,
 				ExpectError: regexp.MustCompile("must be a time in RFC 3339 format"),
 			},
 			{
@@ -120,7 +336,20 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 				PlanOnly: true,
 			},
 			{
+				Config:      testAccScalrAgentPoolMTLSCertificateConfig(name, "invalid", ""),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile("valid PEM-encoded certificate signing request"),
+			},
+			{
+				Config:      testAccScalrAgentPoolMTLSCertificateConfig(name, csr, "2000-01-01T00:00:00Z"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile("must be in the future"),
+			},
+			{
 				Config: testAccScalrAgentPoolMTLSCertificateConfig(name, csr, notValidAfter),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("scalr_agent_pool_mtls_certificate.test", plancheck.ResourceActionReplace),
+				}},
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("scalr_agent_pool_mtls_certificate.test", "not_valid_after", notValidAfter),
 					testAccStoreAttr("scalr_agent_pool_mtls_certificate.test", "agent_pool_id", &poolID),

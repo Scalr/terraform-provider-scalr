@@ -20,7 +20,7 @@ Lifecycle:
 - Creating the resource signs the CSR. The new certificate is added to the active certificates of the pool, unless `replace_fingerprints` is `true`.
 - Changing `agent_pool_id`, `csr_pem` or `not_valid_after` replaces the certificate: Terraform revokes the old certificate, then signs the new one.
 - Destroying the resource revokes the certificate.
-- An expired certificate is signed again on the next apply.
+- With the default lifetime, Terraform signs an expired certificate again on the next apply. If you set `not_valid_after`, update it to a future time before applying.
 - A certificate revoked outside Terraform stays in the state, and each plan shows a warning. Terraform does not sign the same key again. To replace the certificate, set `csr_pem` to a CSR of a new key.
 
 To rotate a certificate while agents keep working, add a second `scalr_agent_pool_mtls_certificate` resource for the pool, move the agents to its certificate, and then remove the old resource.
@@ -67,7 +67,7 @@ resource "scalr_agent_pool_mtls_certificate" "example" {
 
 ### Optional
 
-- `not_valid_after` (String) The time the certificate expires, in RFC 3339 format, such as `2027-12-01T00:00:00Z`. Scalr stores the time in UTC, in whole seconds. Defaults to the default certificate lifetime of Scalr. Scalr rejects a time outside the allowed lifetime, see [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation). Changing it replaces the certificate.
+- `not_valid_after` (String) A future expiry time in RFC 3339 format, such as `2027-12-01T00:00:00Z`. Scalr stores the time in UTC, in whole seconds. Defaults to the default certificate lifetime of Scalr. Scalr rejects a time outside the allowed lifetime, see [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation). Changing it replaces the certificate.
 - `replace_fingerprints` (Boolean) Whether signing the certificate revokes the other active certificates of the pool, including certificates signed outside Terraform and those of other `scalr_agent_pool_mtls_certificate` resources. Use it to replace a compromised key in one step. Applies only when the certificate is signed: changing it later does not affect any certificate. Defaults to `false`.
 
 ### Read-Only
