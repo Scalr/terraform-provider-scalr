@@ -17,7 +17,7 @@
   "description": "",
   "overrides": {
     "flatted": "3.4.2",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
