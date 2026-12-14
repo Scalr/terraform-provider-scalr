@@ -23,6 +23,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	frameworkresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -155,6 +156,8 @@ func TestAgentPoolMTLSCertificateExpiryPlan(t *testing.T) {
 		wantError       bool
 	}{
 		{"unchanged past expiry", "not_valid_after", past, false},
+		{"same past expiry with offset", "not_valid_after", types.StringValue("2000-01-01T02:00:00+02:00"), false},
+		{"same past expiry with fraction", "not_valid_after", types.StringValue("2000-01-01T00:00:00.5Z"), false},
 		{"update without signing", "replace_fingerprints", types.BoolValue(true), false},
 		{"different pool", "agent_pool_id", types.StringValue("apool-other"), true},
 		{"new CSR", "csr_pem", types.StringValue("new CSR"), true},
@@ -191,6 +194,40 @@ func TestAgentPoolMTLSCertificateExpiryPlan(t *testing.T) {
 				if !create.Diagnostics.HasError() {
 					t.Error("expected create to reject the past expiry")
 				}
+			}
+		})
+	}
+}
+
+func TestAgentPoolMTLSCertificateExpiryReplacement(t *testing.T) {
+	var schemaResp frameworkresource.SchemaResponse
+	(&agentPoolMTLSCertificateResource{}).Schema(t.Context(), frameworkresource.SchemaRequest{}, &schemaResp)
+	expiry := schemaResp.Schema.Attributes["not_valid_after"].(schema.StringAttribute)
+	state := tfsdk.State{Schema: schemaResp.Schema}
+	original := types.StringValue("2027-12-01T00:00:00Z")
+	if diags := state.Set(t.Context(), &agentPoolMTLSCertificateResourceModel{NotValidAfter: original}); diags.HasError() {
+		t.Fatal(diags)
+	}
+
+	for _, tt := range []struct {
+		name, value string
+		replace     bool
+	}{
+		{"offset", "2027-12-01T02:00:00+02:00", false},
+		{"fractional seconds", "2027-12-01T00:00:00.5Z", false},
+		{"next second", "2027-12-01T02:00:01+02:00", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := planmodifier.StringRequest{
+				State: state, Plan: tfsdk.Plan(state), StateValue: original,
+				ConfigValue: types.StringValue(tt.value), PlanValue: types.StringValue(tt.value),
+			}
+			resp := planmodifier.StringResponse{PlanValue: req.PlanValue}
+			for _, modifier := range expiry.PlanModifiers {
+				modifier.PlanModifyString(t.Context(), req, &resp)
+			}
+			if resp.Diagnostics.HasError() || resp.RequiresReplace != tt.replace {
+				t.Fatalf("want replacement %t, got %t, diagnostics %v", tt.replace, resp.RequiresReplace, resp.Diagnostics)
 			}
 		})
 	}
@@ -300,7 +337,9 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 	csr, csr2 := testAccAgentPoolCSR(t), testAccAgentPoolCSR(t)
 	// An offset tests that the configured spelling is kept. Scalr limits the lifetime, so the
 	// expiry is a few days ahead.
-	notValidAfter := time.Now().Add(72 * time.Hour).In(time.FixedZone("", 2*60*60)).Format(time.RFC3339)
+	expiry := time.Now().Add(72 * time.Hour)
+	notValidAfter := expiry.In(time.FixedZone("", 2*60*60)).Format(time.RFC3339)
+	utcExpiry := expiry.UTC().Format(time.RFC3339)
 	var poolID, fingerprint string
 
 	resource.Test(t, resource.TestCase{
@@ -361,14 +400,21 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 				PlanOnly: true,
 			},
 			{
+				Config: testAccScalrAgentPoolMTLSCertificateConfig(name, csr, utcExpiry),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("scalr_agent_pool_mtls_certificate.test", plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.TestCheckResourceAttr("scalr_agent_pool_mtls_certificate.test", "not_valid_after", utcExpiry),
+			},
+			{
 				// A certificate revoked outside Terraform stays in state: the same key is not signed again.
 				PreConfig: func() { testAccRevokeAgentPoolMTLSCertificate(t, poolID, fingerprint) },
-				Config:    testAccScalrAgentPoolMTLSCertificateConfig(name, csr, notValidAfter),
+				Config:    testAccScalrAgentPoolMTLSCertificateConfig(name, csr, utcExpiry),
 				PlanOnly:  true,
 			},
 			{
 				// A new CSR replaces the revoked certificate.
-				Config: testAccScalrAgentPoolMTLSCertificateConfig(name, csr2, notValidAfter),
+				Config: testAccScalrAgentPoolMTLSCertificateConfig(name, csr2, utcExpiry),
 				Check: func(s *terraform.State) error {
 					revoked := fingerprint
 					if err := testAccStoreAttr("scalr_agent_pool_mtls_certificate.test", "fingerprint", &fingerprint)(s); err != nil {
@@ -476,6 +522,7 @@ func TestAccScalrAgentPoolMTLSCertificateResource_rotation(t *testing.T) {
 	two := []testAccAgentPoolCert{{"a", csrA, false}, {"b", csrB, false}}
 	rotated := []testAccAgentPoolCert{{"a", csrA2, false}, {"b", csrB, false}}
 	replacing := []testAccAgentPoolCert{{"a", csrA2, false}, {"b", csrB, false}, {"c", csrC, true}}
+	reset := []testAccAgentPoolCert{{"a", csrA2, false}, {"b", csrB, false}, {"c", csrC, false}}
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckAgentPoolMTLS(t) },
@@ -524,6 +571,13 @@ func TestAccScalrAgentPoolMTLSCertificateResource_rotation(t *testing.T) {
 						return testAccCheckAgentPoolMTLSCertificateActive(poolID, fpB, false)
 					},
 				),
+			},
+			{
+				Config: testAccScalrAgentPoolMTLSCertificatesConfig(name, reset),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("scalr_agent_pool_mtls_certificate.c", plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.TestCheckResourceAttr("scalr_agent_pool_mtls_certificate.c", "replace_fingerprints", "false"),
 			},
 		},
 	})

@@ -73,17 +73,22 @@ func agentPoolMTLSCertificateResourceModelFromAPI(
 	}
 }
 
-// notValidAfterValue keeps the prior value when it is the same instant as the API time to the
-// second, so a value with an offset or fractional seconds does not change. Otherwise it returns
-// the API time in UTC.
-func notValidAfterValue(prior types.String, apiTime time.Time) types.String {
-	if !prior.IsNull() && !prior.IsUnknown() {
-		if t, err := time.Parse(time.RFC3339, prior.ValueString()); err == nil &&
-			t.Truncate(time.Second).Equal(apiTime.Truncate(time.Second)) {
-			return prior
-		}
+// Scalr stores expiry times in whole UTC seconds.
+func sameCertificateExpiry(a, b types.String) bool {
+	if a.Equal(b) {
+		return true
 	}
-	return types.StringValue(apiTime.UTC().Format(time.RFC3339))
+	left, leftErr := time.Parse(time.RFC3339, a.ValueString())
+	right, rightErr := time.Parse(time.RFC3339, b.ValueString())
+	return leftErr == nil && rightErr == nil && left.Truncate(time.Second).Equal(right.Truncate(time.Second))
+}
+
+func notValidAfterValue(prior types.String, apiTime time.Time) types.String {
+	expiry := types.StringValue(apiTime.UTC().Format(time.RFC3339))
+	if sameCertificateExpiry(prior, expiry) {
+		return prior
+	}
+	return expiry
 }
 
 // certificateFingerprint returns the SHA-256 fingerprint of a PEM certificate as lowercase hex,
@@ -130,11 +135,13 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 			"Lifecycle:\n\n" +
 			"- Creating the resource signs the CSR. The new certificate is added to the active certificates " +
 			"of the pool, unless `replace_fingerprints` is `true`.\n" +
-			"- Changing `agent_pool_id`, `csr_pem` or `not_valid_after` replaces the certificate: Terraform " +
-			"revokes the old certificate, then signs the new one.\n" +
+			"- Changing `agent_pool_id`, `csr_pem` or the expiry time replaces the certificate. " +
+			"By default, Terraform revokes the old certificate first. Set `create_before_destroy = true` " +
+			"in the `lifecycle` block so the old certificate stays active if signing fails.\n" +
 			"- Destroying the resource revokes the certificate.\n" +
-			"- With the default lifetime, Terraform signs an expired certificate again on the next apply. " +
-			"If you set `not_valid_after`, update it to a future time before applying.\n" +
+			"- Terraform does not renew certificates before expiry. With the default lifetime, Terraform " +
+			"requests a new certificate on the first apply after expiry. Agents cannot use the expired " +
+			"certificate in the meantime. If you set `not_valid_after`, update it to a future time before applying.\n" +
 			"- A certificate revoked outside Terraform stays in the state, and each plan shows a warning. " +
 			"Terraform does not sign the same key again. To replace the certificate, set `csr_pem` to a CSR " +
 			"of a new key.\n\n" +
@@ -177,10 +184,11 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 			},
 			"not_valid_after": schema.StringAttribute{
 				MarkdownDescription: "A future expiry time in RFC 3339 format, such as `2027-12-01T00:00:00Z`." +
-					" Scalr stores the time in UTC, in whole seconds. Defaults to the default certificate lifetime" +
-					" of Scalr. Scalr rejects a time outside the allowed lifetime, see" +
-					" [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation)." +
-					" Changing it replaces the certificate.",
+					" If omitted, Scalr uses the configured certificate lifetime. Changing the expiry time replaces" +
+					" the certificate. The provider compares whole UTC seconds. Equivalent offsets and changes" +
+					" within the same second keep the existing certificate." +
+					" See [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation)" +
+					" for lifetime limits.",
 				Optional: true,
 				Computed: true,
 				Validators: []validator.String{
@@ -188,15 +196,21 @@ func (r *agentPoolMTLSCertificateResource) Schema(_ context.Context, _ resource.
 				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
-					stringplanmodifier.RequiresReplace(),
+					stringplanmodifier.RequiresReplaceIf(
+						func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+							resp.RequiresReplace = !sameCertificateExpiry(req.StateValue, req.PlanValue)
+						},
+						"Changing the expiry time replaces the certificate.",
+						"Changing the expiry time replaces the certificate.",
+					),
 				},
 			},
 			"replace_fingerprints": schema.BoolAttribute{
-				MarkdownDescription: "Whether signing the certificate revokes the other active certificates of the pool," +
-					" including certificates signed outside Terraform and those of other" +
-					" `scalr_agent_pool_mtls_certificate` resources. Use it to replace a compromised key in one" +
-					" step. Applies only when the certificate is signed: changing it later does not affect any" +
-					" certificate. Defaults to `false`.",
+				MarkdownDescription: "When `true`, every signing revokes all other active certificates in the pool," +
+					" including those issued outside Terraform. This also happens on replacement and re-signing" +
+					" after expiry, even for certificates added since the previous apply. For a one-time revocation," +
+					" set this back to `false` after the apply and apply again. Changing only this flag updates" +
+					" Terraform state in place without signing or revoking any certificates. Defaults to `false`.",
 				Optional: true,
 				Computed: true,
 				Default:  booldefault.StaticBool(false),
@@ -252,7 +266,7 @@ func (r *agentPoolMTLSCertificateResource) ModifyPlan(ctx context.Context, req r
 		return
 	}
 	if plan.AgentPoolID.Equal(state.AgentPoolID) && plan.CSRPEM.Equal(state.CSRPEM) &&
-		plan.NotValidAfter.Equal(state.NotValidAfter) {
+		sameCertificateExpiry(plan.NotValidAfter, state.NotValidAfter) {
 		return
 	}
 	if _, err := certificateExpiry(config.NotValidAfter.ValueString()); err != nil {
@@ -364,7 +378,7 @@ func (r *agentPoolMTLSCertificateResource) Read(ctx context.Context, req resourc
 	resp.Diagnostics.Append(resp.State.Set(ctx, agentPoolMTLSCertificateResourceModelFromAPI(cert, &state))...)
 }
 
-// Update only stores replace_fingerprints: it applies when a certificate is signed.
+// Update records changes to the flag or timestamp format without signing a certificate.
 func (r *agentPoolMTLSCertificateResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan agentPoolMTLSCertificateResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)

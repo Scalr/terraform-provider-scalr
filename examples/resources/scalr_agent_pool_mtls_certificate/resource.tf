@@ -20,4 +20,8 @@ resource "tls_cert_request" "agent" {
 resource "scalr_agent_pool_mtls_certificate" "example" {
   agent_pool_id = scalr_agent_pool.example.id
   csr_pem       = tls_cert_request.agent.cert_request_pem
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

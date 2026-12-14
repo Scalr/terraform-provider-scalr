@@ -18,9 +18,9 @@ Requires the Enterprise plan and the `agent-pools:update` permission on the agen
 Lifecycle:
 
 - Creating the resource signs the CSR. The new certificate is added to the active certificates of the pool, unless `replace_fingerprints` is `true`.
-- Changing `agent_pool_id`, `csr_pem` or `not_valid_after` replaces the certificate: Terraform revokes the old certificate, then signs the new one.
+- Changing `agent_pool_id`, `csr_pem` or the expiry time replaces the certificate. By default, Terraform revokes the old certificate first. Set `create_before_destroy = true` in the `lifecycle` block so the old certificate stays active if signing fails.
 - Destroying the resource revokes the certificate.
-- With the default lifetime, Terraform signs an expired certificate again on the next apply. If you set `not_valid_after`, update it to a future time before applying.
+- Terraform does not renew certificates before expiry. With the default lifetime, Terraform requests a new certificate on the first apply after expiry. Agents cannot use the expired certificate in the meantime. If you set `not_valid_after`, update it to a future time before applying.
 - A certificate revoked outside Terraform stays in the state, and each plan shows a warning. Terraform does not sign the same key again. To replace the certificate, set `csr_pem` to a CSR of a new key.
 
 To rotate a certificate while agents keep working, add a second `scalr_agent_pool_mtls_certificate` resource for the pool, move the agents to its certificate, and then remove the old resource.
@@ -54,6 +54,10 @@ resource "tls_cert_request" "agent" {
 resource "scalr_agent_pool_mtls_certificate" "example" {
   agent_pool_id = scalr_agent_pool.example.id
   csr_pem       = tls_cert_request.agent.cert_request_pem
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 ```
 
@@ -67,8 +71,8 @@ resource "scalr_agent_pool_mtls_certificate" "example" {
 
 ### Optional
 
-- `not_valid_after` (String) A future expiry time in RFC 3339 format, such as `2027-12-01T00:00:00Z`. Scalr stores the time in UTC, in whole seconds. Defaults to the default certificate lifetime of Scalr. Scalr rejects a time outside the allowed lifetime, see [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation). Changing it replaces the certificate.
-- `replace_fingerprints` (Boolean) Whether signing the certificate revokes the other active certificates of the pool, including certificates signed outside Terraform and those of other `scalr_agent_pool_mtls_certificate` resources. Use it to replace a compromised key in one step. Applies only when the certificate is signed: changing it later does not affect any certificate. Defaults to `false`.
+- `not_valid_after` (String) A future expiry time in RFC 3339 format, such as `2027-12-01T00:00:00Z`. If omitted, Scalr uses the configured certificate lifetime. Changing the expiry time replaces the certificate. The provider compares whole UTC seconds. Equivalent offsets and changes within the same second keep the existing certificate. See [Rotation and revocation](https://docs.scalr.io/docs/mtls#rotation-and-revocation) for lifetime limits.
+- `replace_fingerprints` (Boolean) When `true`, every signing revokes all other active certificates in the pool, including those issued outside Terraform. This also happens on replacement and re-signing after expiry, even for certificates added since the previous apply. For a one-time revocation, set this back to `false` after the apply and apply again. Changing only this flag updates Terraform state in place without signing or revoking any certificates. Defaults to `false`.
 
 ### Read-Only
 
