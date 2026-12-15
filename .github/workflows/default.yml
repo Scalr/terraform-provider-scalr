@@ -81,7 +81,8 @@ jobs:
           rdme: docs upload ./docs --key=${{ secrets.README_API_KEY }} --branch=${{ env.RDME_VERSION }} --dry-run
 
   acc-tests:
-    runs-on: ubuntu-latest
+    # scalr-iacp lets GitHub-hosted runners in only from the static addresses of this runner.
+    runs-on: ubuntu-static-ip
     needs: [ lint ]
     name: acc-tests
     env:
