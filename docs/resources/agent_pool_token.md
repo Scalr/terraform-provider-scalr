@@ -7,7 +7,7 @@ parent:
   uri: provider_resources
 privacy:
   view: public
-position: 4
+position: 6
 ---
 ## Resource: scalr_agent_pool_token
 

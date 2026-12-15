@@ -139,8 +139,8 @@ jobs:
         name: Create preview environment
         id: create-preview-env
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
-          ignore_missing_branches: true
+          # The scalr branch found above, master when there is none: the images are built for it.
+          ref: ${{ steps.check-branch.outputs.branch }}
           github_token: ${{ steps.generate_token.outputs.token }}
           google_cloud_credentials: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS }}
           run_prefix: e2e-provider-default
@@ -152,8 +152,6 @@ jobs:
           agent_pool_id: ${{ vars.TACO_APOOL_ID }}
           working_directory: fatmouse
           secrets_bucket: scalr-tacobell-secrets
-          # The tests only use the API, and Vite builds the UI in seconds instead of minutes
-          frontend_bundler: vite
       - name: Get Scalr Hostname
         run: |
           SCALR_HOST=${{ steps.create-preview-env.outputs.host }}
@@ -184,12 +182,14 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # The preview-env action removes a testenv it failed to create.
       - name: Delete Container
         id: delete
         working-directory: fatmouse
-        if: ${{ always() }}
-        run: |
-          python -u clickfile.py te rm --no-wait ${{ steps.create-preview-env.outputs.env_name }}
+        if: ${{ always() && steps.create-preview-env.outcome == 'success' }}
+        env:
+          ENV_NAME: ${{ steps.create-preview-env.outputs.env_name }}
+        run: tacocli te rm --no-wait "$ENV_NAME"
 
   notify:
     name: Notify About Tests Failure
