@@ -375,7 +375,7 @@ func TestAccScalrAgentPoolMTLSCertificateResource_basic(t *testing.T) {
 				PlanOnly: true,
 			},
 			{
-				Config:      testAccScalrAgentPoolMTLSCertificateConfig(name, "invalid", ""),
+				Config:      testAccScalrAgentPoolMTLSCertificateConfig(name, "invalid\n", ""),
 				PlanOnly:    true,
 				ExpectError: regexp.MustCompile("valid PEM-encoded certificate signing request"),
 			},
