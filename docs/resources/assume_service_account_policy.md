@@ -7,7 +7,7 @@ parent:
   uri: provider_resources
 privacy:
   view: public
-position: 5
+position: 7
 ---
 ## Resource: scalr_assume_service_account_policy
 
