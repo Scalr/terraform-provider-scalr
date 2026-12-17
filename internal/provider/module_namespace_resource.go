@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -126,6 +127,12 @@ func (r *moduleNamespaceResource) Schema(_ context.Context, _ resource.SchemaReq
 				MarkdownDescription: "Set of environment IDs associated with the module namespace.",
 				DeprecationMessage: "Setting this attribute is deprecated." +
 					" Use the `scalr_module_namespace_environment` resource instead.",
+				PlanModifiers: []planmodifier.Set{
+					// Links are managed elsewhere when the configuration omits this attribute,
+					// so an update must not plan them as unknown. ModifyPlan handles the cases
+					// where sharing the namespace does change them.
+					setplanmodifier.UseStateForUnknown(),
+				},
 				Validators: []validator.Set{moduleNamespaceEnvironmentsValidator{}},
 			},
 			"owners": schema.SetAttribute{
@@ -222,7 +229,8 @@ func (r *moduleNamespaceResource) Read(ctx context.Context, req resource.ReadReq
 }
 
 func (r *moduleNamespaceResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, state moduleNamespaceResourceModel
+	var config, plan, state moduleNamespaceResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
@@ -275,6 +283,12 @@ func (r *moduleNamespaceResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
+	// With environments omitted the links belong to scalr_module_namespace_environment - keep current plan
+	// and next read will pull in changes from scalr_module_namespace_environment
+	if config.Environments.IsNull() && !plan.Environments.IsUnknown() {
+		result.Environments = plan.Environments
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 
@@ -311,10 +325,21 @@ func (r *moduleNamespaceResource) ModifyPlan(
 		return
 	}
 
-	if !config.Environments.IsNull() || state.IsShared.ValueBool() || !plan.IsShared.ValueBool() {
+	if !config.Environments.IsNull() || state.IsShared.ValueBool() {
 		return
 	}
 	if plan.Environments.IsUnknown() || len(plan.Environments.Elements()) == 0 {
+		return
+	}
+
+	if plan.IsShared.IsUnknown() {
+		// Whether the links survive is not known until apply.
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(
+			ctx, path.Root("environments"), types.SetUnknown(types.StringType),
+		)...)
+		return
+	}
+	if !plan.IsShared.ValueBool() {
 		return
 	}
 

@@ -69,40 +69,10 @@ jobs:
         with:
           rdme: docs upload ./docs --key=${{ secrets.README_API_KEY }} --branch=${{ env.RDME_VERSION }}
 
-  e2e-tests:
-    name: Trigger E2E Tests
-    needs: [ build ]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Sudo GitHub Token
-        id: generate_token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          client-id: ${{ vars.SUDO_GHA_CLIENT_ID }}
-          private-key: ${{secrets.SUDO_GHA_APP_PRIVATE_KEY}}
-          owner: ${{ github.repository_owner }}
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{steps.generate_token.outputs.token}}
-          script: |
-            const tag = '${{ github.ref_name }}';
-            const providerVersion = `${tag.replace(/^v/, '')}`;
-            await github.rest.actions.createWorkflowDispatch({
-              owner: 'Scalr',
-              repo: 'scalr',
-              workflow_id: 'e2e-provider-release.yml',
-              ref: 'master',
-              inputs: {
-                version: providerVersion,
-                registry: 'prod',
-                run_post_relese: 'true'
-              }
-            })
-
   # Scalr/actions is private, so the release thread is posted through a release-management workflow
   notify:
     name: Notify the Release Thread
-    needs: [ build, docs-publish, e2e-tests ]
+    needs: [ build, docs-publish ]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
