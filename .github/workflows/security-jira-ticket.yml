@@ -1,7 +1,5 @@
 name: Create Jira Tickets from Security Alerts
-permissions:
-  contents: read
-  security-events: write
+permissions: {}
 on:
   schedule:
     - cron: '0 */6 * * *'  #Runs every 6 hours
@@ -10,6 +8,10 @@ jobs:
   create_ticket:
     runs-on: ubuntu-latest
     if: github.repository_owner == 'Scalr'
+    permissions:
+      contents: read
+      security-events: read
+      vulnerability-alerts: read
     steps:
       - name: Generate GitHub Token
         id: generate_token
@@ -18,6 +20,8 @@ jobs:
           client-id: ${{ vars.SUDO_GHA_CLIENT_ID }}
           private-key: ${{secrets.SUDO_GHA_APP_PRIVATE_KEY}}
           owner: ${{ github.repository_owner }}
+          repositories: actions
+          permission-contents: read
 
       - name: Checkout Actions
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -26,12 +30,13 @@ jobs:
           repository: Scalr/actions
           path: actions
           ref: master
+          persist-credentials: false
 
       - name: Run Security Alerts Checker
         uses: ./actions/security-jira-ticket
         with:
           github_repository: ${{ github.repository }}
-          github_token: ${{ steps.generate_token.outputs.token }}
+          github_token: ${{ github.token }}
           jira_token: ${{ secrets.JIRA_SA_TOKEN }}
           jira_user: ${{ vars.JIRA_SA_EMAIL }}
           jira_host: ${{ vars.JIRA_API_HOST }}
