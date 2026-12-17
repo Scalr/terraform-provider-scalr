@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.23.0] - 2026-12-17
+
 ### Added
 
 - **New resource:** `scalr_agent_pool_mtls_certificate` to sign a CSR for an agent pool and manage its mTLS client certificate ([#598](https://github.com/Scalr/terraform-provider-scalr/pull/598)).
@@ -1309,7 +1311,8 @@ Requires Scalr 8.0.1-beta.20200625 at least
 
 - Initial release.
 
-[Unreleased]: https://github.com/Scalr/terraform-provider-scalr/compare/v3.22.0...HEAD
+[Unreleased]: https://github.com/Scalr/terraform-provider-scalr/compare/v3.23.0...HEAD
+[3.23.0]: https://github.com/Scalr/terraform-provider-scalr/releases/tag/v3.23.0
 [3.22.0]: https://github.com/Scalr/terraform-provider-scalr/releases/tag/v3.22.0
 [3.21.0]: https://github.com/Scalr/terraform-provider-scalr/releases/tag/v3.21.0
 [3.20.0]: https://github.com/Scalr/terraform-provider-scalr/releases/tag/v3.20.0
