@@ -8,13 +8,11 @@ jobs:
   create_ticket:
     runs-on: ubuntu-latest
     if: github.repository_owner == 'Scalr'
-    # GITHUB_TOKEN reads the Dependabot and code scanning alerts of this repo
     permissions:
       contents: read
       security-events: read
       vulnerability-alerts: read
     steps:
-      # Scalr/actions is private, so this public repo checks it out with the app token
       - name: Generate GitHub Token
         id: generate_token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
