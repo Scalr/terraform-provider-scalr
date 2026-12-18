@@ -246,11 +246,14 @@ on its own line, followed by a blank line.
 
 ### Pull requests
 
-- Title: the Jira key followed by the ticket summary, `SCALRCORE-<n> <Jira summary>`. With a
-  ticket given, take the summary from Jira as is; without one, ask for the key.
-- Body: the template in `.github/PULL_REQUEST_TEMPLATE.md` with honest checkboxes. Add prose
-  above it only for what the diff does not show: root cause, a state or BC impact, the fatmouse
-  companion branch/PR that must be deployed first. Under 150 words. No test-run reports.
+This repository is public. Write for readers without access to the ticket. Omit account names,
+internal ticket IDs and links, and security-sensitive implementation details from the title
+and body.
+
+- Title: summarize what changes for provider users.
+- Body: use `.github/PULL_REQUEST_TEMPLATE.md` with honest checkboxes. Add prose above it only
+  for what the diff does not show, such as the root cause, state or compatibility impact, or
+  a deployment prerequisite. Under 150 words. No test-run reports.
 
 ### Commit messages
 
