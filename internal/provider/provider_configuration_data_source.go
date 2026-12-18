@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/scalr/go-scalr"
+	"github.com/scalr/go-scalr/v2/scalr/ops/provider_configuration"
 
 	"github.com/scalr/terraform-provider-scalr/internal/framework"
 	"github.com/scalr/terraform-provider-scalr/internal/framework/validation/stringvalidation"
@@ -108,23 +108,28 @@ func (r *providerConfigurationDataSource) Read(ctx context.Context, req datasour
 		return
 	}
 
-	providersFilter := scalr.ProviderConfigurationFilter{
-		ProviderConfiguration: cfg.Id.ValueString(),
-		AccountID:             cfg.AccountID.ValueString(),
-		Name:                  cfg.Name.ValueString(),
-		ProviderName:          cfg.ProviderName.ValueString(),
+	filter := map[string]string{}
+	if v := cfg.Id.ValueString(); v != "" {
+		filter["provider-configuration"] = v
 	}
-	options := scalr.ProviderConfigurationsListOptions{
-		Filter: &providersFilter,
+	if v := cfg.AccountID.ValueString(); v != "" {
+		filter["account"] = v
 	}
+	if v := cfg.Name.ValueString(); v != "" {
+		filter["name"] = v
+	}
+	if v := cfg.ProviderName.ValueString(); v != "" {
+		filter["provider-name"] = v
+	}
+	opts := provider_configuration.ListProviderConfigurationsOptions{Filter: filter}
 
-	providerConfigurations, err := r.Client.ProviderConfigurations.List(ctx, options)
+	providerConfigurations, err := r.ClientV2.ProviderConfiguration.ListProviderConfigurations(ctx, &opts)
 	if err != nil {
 		resp.Diagnostics.AddError("Error retrieving provider_configuration", err.Error())
 		return
 	}
 
-	if len(providerConfigurations.Items) > 1 {
+	if len(providerConfigurations) > 1 {
 		resp.Diagnostics.AddError(
 			"Error retrieving provider_configuration",
 			"Your query returned more than one result. Please try a more specific search criteria.",
@@ -132,7 +137,7 @@ func (r *providerConfigurationDataSource) Read(ctx context.Context, req datasour
 		return
 	}
 
-	if len(providerConfigurations.Items) == 0 {
+	if len(providerConfigurations) == 0 {
 		resp.Diagnostics.AddError(
 			"Error retrieving provider_configuration",
 			fmt.Sprintf("Could not find provider_configuration with ID '%s', name '%s' and provider_name '%s'.", cfg.Id.ValueString(), cfg.Name.ValueString(), cfg.ProviderName.ValueString()),
@@ -140,16 +145,19 @@ func (r *providerConfigurationDataSource) Read(ctx context.Context, req datasour
 		return
 	}
 
-	providerConfiguration := providerConfigurations.Items[0]
+	pcfg := providerConfigurations[0]
+	providerName, _ := pcfg.Attributes.ProviderName.(string)
 
-	cfg.Id = types.StringValue(providerConfiguration.ID)
-	cfg.Name = types.StringValue(providerConfiguration.Name)
-	cfg.ProviderName = types.StringValue(providerConfiguration.ProviderName)
-	cfg.AccountID = types.StringValue(providerConfiguration.Account.ID)
-	cfg.ApplyOnly = types.BoolValue(providerConfiguration.ApplyOnly)
+	cfg.Id = types.StringValue(pcfg.ID)
+	cfg.Name = types.StringValue(pcfg.Attributes.Name)
+	cfg.ProviderName = types.StringValue(providerName)
+	if pcfg.Relationships.Account != nil {
+		cfg.AccountID = types.StringValue(pcfg.Relationships.Account.ID)
+	}
+	cfg.ApplyOnly = types.BoolValue(pcfg.Attributes.ApplyOnly)
 
-	owners := make([]string, len(providerConfiguration.Owners))
-	for i, owner := range providerConfiguration.Owners {
+	owners := make([]string, len(pcfg.Relationships.Owners))
+	for i, owner := range pcfg.Relationships.Owners {
 		owners[i] = owner.ID
 	}
 	sort.Strings(owners)
@@ -158,11 +166,11 @@ func (r *providerConfigurationDataSource) Read(ctx context.Context, req datasour
 	cfg.Owners = ownersValue
 
 	var environments []string
-	if providerConfiguration.IsShared {
+	if pcfg.Attributes.IsShared {
 		environments = []string{"*"}
 	} else {
-		environments = make([]string, len(providerConfiguration.Environments))
-		for i, environment := range providerConfiguration.Environments {
+		environments = make([]string, len(pcfg.Relationships.Environments))
+		for i, environment := range pcfg.Relationships.Environments {
 			environments[i] = environment.ID
 		}
 		sort.Strings(environments)
