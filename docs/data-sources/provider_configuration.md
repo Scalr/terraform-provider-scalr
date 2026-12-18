@@ -11,7 +11,7 @@ position: 24
 ---
 ## Data Source: scalr_provider_configuration
 
-Retrieves information about a single provider configuration.
+Retrieves information about a single provider configuration. Secrets (AWS access and secret keys, Azure client secret, Google credentials, Scalr token) are never returned.
 
 ## Example Usage
 
@@ -26,6 +26,10 @@ data "scalr_provider_configuration" "aws_dev" {
 
 data "scalr_provider_configuration" "azure" {
   provider_name = "azurerm"
+}
+
+output "aws_role_arn" {
+  value = data.scalr_provider_configuration.aws.aws[0].role_arn
 }
 ```
 
@@ -42,5 +46,67 @@ data "scalr_provider_configuration" "azure" {
 ### Read-Only
 
 - `apply_only` (Boolean) Whether the provider configuration is used only during the apply phase of the run.
+- `aws` (List of Object) Settings of the aws provider configuration, with the same attribute names as the `aws` block of the `scalr_provider_configuration` resource. Has one element for a built-in `aws` configuration and is empty otherwise. `access_key` and `secret_key` are not returned. `default_tags` has one element when tags or a strategy are set; its `fail_on_merge_error` tells whether the run fails when the `default_tags` of the aws provider in the configuration cannot be merged with these tags. (see [below for nested schema](#nestedatt--aws))
+- `azurerm` (List of Object) Settings of the azurerm provider configuration, with the same attribute names as the `azurerm` block of the `scalr_provider_configuration` resource. Has one element for a built-in `azurerm` configuration and is empty otherwise. `client_secret` is not returned. (see [below for nested schema](#nestedatt--azurerm))
 - `environments` (List of String) The list of environment identifiers that the provider configuration is shared to, or `["*"]` if shared with all environments.
+- `export_shell_variables` (Boolean) Whether the provider variables are exported into the run environment.
+- `google` (List of Object) Settings of the google provider configuration, with the same attribute names as the `google` block of the `scalr_provider_configuration` resource. Has one element for a built-in `google` configuration and is empty otherwise. `credentials` is not returned. `default_labels` has one element when labels or a strategy are set; its `fail_on_merge_error` tells whether the run fails when the `default_labels` of the google provider in the configuration cannot be merged with these labels. (see [below for nested schema](#nestedatt--google))
 - `owners` (List of String) The teams, the provider configuration belongs to.
+
+<a id="nestedatt--aws"></a>
+### Nested Schema for `aws`
+
+Read-Only:
+
+- `account_type` (String)
+- `audience` (String)
+- `credentials_source` (String)
+- `credentials_type` (String)
+- `default_tags` (List of Object) (see [below for nested schema](#nestedobjatt--aws--default_tags))
+- `external_id` (String)
+- `role_arn` (String)
+- `trusted_entity_type` (String)
+
+<a id="nestedobjatt--aws--default_tags"></a>
+### Nested Schema for `aws.default_tags`
+
+Read-Only:
+
+- `fail_on_merge_error` (Boolean)
+- `strategy` (String)
+- `tags` (Map of String)
+
+
+
+<a id="nestedatt--azurerm"></a>
+### Nested Schema for `azurerm`
+
+Read-Only:
+
+- `audience` (String)
+- `auth_type` (String)
+- `client_id` (String)
+- `subscription_id` (String)
+- `tenant_id` (String)
+
+
+<a id="nestedatt--google"></a>
+### Nested Schema for `google`
+
+Read-Only:
+
+- `auth_type` (String)
+- `default_labels` (List of Object) (see [below for nested schema](#nestedobjatt--google--default_labels))
+- `project` (String)
+- `service_account_email` (String)
+- `use_default_project` (Boolean)
+- `workload_provider_name` (String)
+
+<a id="nestedobjatt--google--default_labels"></a>
+### Nested Schema for `google.default_labels`
+
+Read-Only:
+
+- `fail_on_merge_error` (Boolean)
+- `labels` (Map of String)
+- `strategy` (String)
