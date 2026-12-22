@@ -93,6 +93,14 @@ changes to existing Framework resources.
   never returns the value, keep the planned value in state on Read and document that drift is
   not detected. For new secrets consider a write-only
   attribute (`WriteOnly: true`, see `value_wo` in `variable_schemas.go`).
+- Nested objects: the provider is served over plugin protocol v5 (`tf5muxserver`), kept to
+  support Terraform CLI older than 1.0. Nested attributes (`ListNestedAttribute`,
+  `SingleNestedAttribute`, `SetNestedAttribute`, `MapNestedAttribute`) need protocol v6 and
+  cannot be used. Use `ListNestedBlock` / `SetNestedBlock`, with at most one element for a single
+  object. For read-only nested data in a data source, either a block with `Computed` attributes
+  (`storage_profile_schemas.go`; each field gets a description, but users can write the block
+  in config) or a `Computed` `ListAttribute` of `types.ObjectType` (`hook_data_source.go`;
+  fields cannot carry descriptions, so describe them in the parent `MarkdownDescription`).
 - To-many relationships: `types.Set` of IDs, mapped with `framework.FlattenRelationshipIDsSet` /
   `ExpandRelationshipIDsSet`. On update always send the full set; an omitted relationship can be
   cleared by the server ([CONTRIBUTING.md § to-many](../../../CONTRIBUTING.md#working-with-to-many-relationships)).

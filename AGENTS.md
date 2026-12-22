@@ -7,7 +7,9 @@ Humans: see [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Terraform/OpenTofu provider for Scalr (`registry.scalr.io/scalr/scalr`). Go (version in
 `.go-version`), Terraform Plugin Framework v1 and Plugin SDK v2 served together through
-`tf5muxserver`. Product docs: <https://docs.scalr.io>
+`tf5muxserver`. Protocol v5 is kept for Terraform CLI older than 1.0, so Framework nested
+attributes (`ListNestedAttribute` and the like, protocol v6 only) are not available; use nested
+blocks or a `ListAttribute` of `types.ObjectType`. Product docs: <https://docs.scalr.io>
 
 ## Repository Map
 

@@ -74,8 +74,9 @@ modifiers or `ModifyPlan`; `Default` becomes a `Default`; `ForceNew` becomes `Re
   `UpgradeState` entries from every SDK version (see `provider-schema-change` § State upgrades).
 - Blocks: SDK nested blocks (`TypeList` + `MaxItems: 1`, `TypeSet` of resources) are stored as
   lists/sets of objects. Keep them as Framework `Blocks` (`schema.ListNestedBlock`,
-  `SetNestedBlock`) so config syntax (`block { }`) and state shape stay the same. Converting to
-  nested attributes changes the HCL users write: that is a breaking change.
+  `SetNestedBlock`) so config syntax (`block { }`) and state shape stay the same. Nested
+  attributes are not an option: they need protocol v6, and the provider stays on v5 (see
+  `provider-new-resource` § Schema rules). They would also change the HCL users write.
 - SDK stores unset strings as `""` and unset numbers as `0`; the Framework stores `null`. Decide
   per attribute and make Read produce what the plan will compute, or every upgraded user gets a
   diff. Where the SDK stored `""`, the Framework attribute can be `Optional`+`Computed` with a

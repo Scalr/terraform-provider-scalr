@@ -107,6 +107,9 @@ Conventions
   `<name>ResourceModelFromAPI`, a shared request builder, a new helper duplicating
   `internal/framework`): P3, naming the established construct and a file that uses it. Not a
   finding when the PR states a reason.
+- Never suggest nested attributes (`ListNestedAttribute`, `SingleNestedAttribute`, ...): they need
+  protocol v6 and the provider serves v5. A `ListAttribute` of `types.ObjectType` or a nested
+  block is the expected construct (`provider-new-resource` § Schema rules).
 
 Naming ([CONTRIBUTING.md § Naming conventions](../../../CONTRIBUTING.md#naming-conventions))
 
