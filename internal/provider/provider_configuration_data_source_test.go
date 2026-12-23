@@ -59,6 +59,10 @@ func TestAccScalrProviderConfigurationDataSource(t *testing.T) {
 						"data.scalr_provider_configuration.consul_id", "name",
 						"scalr_provider_configuration.consul", "name",
 					),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.kubernetes", "export_shell_variables", "false"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.kubernetes", "aws.#", "0"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.kubernetes", "azurerm.#", "0"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.kubernetes", "google.#", "0"),
 				),
 			},
 			{
@@ -67,6 +71,9 @@ func TestAccScalrProviderConfigurationDataSource(t *testing.T) {
 					testAccCheckEqualID("data.scalr_provider_configuration.scalr", "scalr_provider_configuration.scalr"),
 					resource.TestCheckResourceAttr("data.scalr_provider_configuration.scalr", "name", rName),
 					resource.TestCheckResourceAttr("data.scalr_provider_configuration.scalr", "account_id", defaultAccount),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.scalr", "aws.#", "0"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.scalr", "azurerm.#", "0"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.scalr", "google.#", "0"),
 					resource.TestCheckResourceAttr("data.scalr_provider_configuration.scalr", "provider_name", "scalr"),
 				),
 			},
@@ -111,6 +118,73 @@ func TestAccScalrProviderConfigurationDataSource_UpgradeFromSDK(t *testing.T) {
 						plancheck.ExpectEmptyPlan(),
 					},
 				},
+			},
+		},
+	})
+}
+
+func TestAccScalrProviderConfigurationDataSource_aws(t *testing.T) {
+	name := acctest.RandomWithPrefix("test-pcfg-aws")
+	accessKeyId, secretAccessKey, _, _ := getAwsTestingCreds(t)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckProviderConfigurationResourceDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccScalrProviderConfigurationDataSourceAwsConfig(name, accessKeyId, secretAccessKey),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					testAccCheckEqualID("data.scalr_provider_configuration.aws", "scalr_provider_configuration.aws"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "provider_name", "aws"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "export_shell_variables", "false"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.#", "1"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.account_type", "regular"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.credentials_type", "access_keys"),
+					resource.TestCheckNoResourceAttr("data.scalr_provider_configuration.aws", "aws.0.access_key"),
+					resource.TestCheckNoResourceAttr("data.scalr_provider_configuration.aws", "aws.0.secret_key"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.default_tags.#", "1"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.default_tags.0.strategy", "update"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.default_tags.0.tags.%", "2"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.default_tags.0.tags.Tag1", "Value1"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.default_tags.0.tags.Tag2", "Value2"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "aws.0.default_tags.0.fail_on_merge_error", "false"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "azurerm.#", "0"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.aws", "google.#", "0"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccScalrProviderConfigurationDataSource_google(t *testing.T) {
+	name := acctest.RandomWithPrefix("test-pcfg-google")
+	credentials, project := getGoogleTestingCreds(t)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckProviderConfigurationResourceDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccScalrProviderConfigurationDataSourceGoogleConfig(name, credentials, project),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					testAccCheckEqualID("data.scalr_provider_configuration.google", "scalr_provider_configuration.google"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "provider_name", "google"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.#", "1"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.auth_type", "service-account-key"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.project", project),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.use_default_project", "true"),
+					resource.TestCheckNoResourceAttr("data.scalr_provider_configuration.google", "google.0.credentials"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.default_labels.#", "1"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.default_labels.0.strategy", "update"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.default_labels.0.labels.%", "2"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.default_labels.0.labels.label1", "value1"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.default_labels.0.labels.label2", "value2"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "google.0.default_labels.0.fail_on_merge_error", "false"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "aws.#", "0"),
+					resource.TestCheckResourceAttr("data.scalr_provider_configuration.google", "azurerm.#", "0"),
+				),
 			},
 		},
 	})
@@ -173,3 +247,19 @@ data "scalr_provider_configuration" "consul_id" {
   id = scalr_provider_configuration.consul.id
 }
 `
+
+func testAccScalrProviderConfigurationDataSourceAwsConfig(name, accessKeyId, secretAccessKey string) string {
+	return testAccScalrProviderConfigurationAwsConfigWithTags(name, accessKeyId, secretAccessKey) + `
+data "scalr_provider_configuration" "aws" {
+  id = scalr_provider_configuration.aws.id
+}
+`
+}
+
+func testAccScalrProviderConfigurationDataSourceGoogleConfig(name, credentials, project string) string {
+	return testAccScalrProviderConfigurationGoogleConfigWithLabels(name, credentials, project) + `
+data "scalr_provider_configuration" "google" {
+  id = scalr_provider_configuration.google.id
+}
+`
+}
