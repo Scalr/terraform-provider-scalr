@@ -16,7 +16,20 @@ jobs:
         with:
           client-id: ${{ vars.SUDO_GHA_CLIENT_ID }}
           private-key: ${{secrets.SUDO_GHA_APP_PRIVATE_KEY}}
+          # No owner: the token is scoped to this repository only. It pushes to the next branch or
+          # opens the backport PR, which must start CI.
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Generate Read-Only Token
+        id: read_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.SUDO_GHA_CLIENT_ID }}
+          private-key: ${{secrets.SUDO_GHA_APP_PRIVATE_KEY}}
           owner: ${{ github.repository_owner }}
+          repositories: actions
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -29,7 +42,7 @@ jobs:
       - name: Checkout Actions
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          token: ${{ steps.generate_token.outputs.token }}
+          token: ${{ steps.read_token.outputs.token }}
           repository: Scalr/actions
           path: actions
           ref: master
@@ -53,7 +66,7 @@ jobs:
           GH_TOKEN: ${{ steps.generate_token.outputs.token }}
 
       - name: Slack Notification on Failure
-        if: failure() && ( steps.backport.outcome == 'failure' || steps.backport_pr.outcome == 'failure')
+        if: failure()
         uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3
         with:
           webhook: ${{ secrets.SLACK_RELEASE_SYNC_WEBHOOK_URL }}
