@@ -22,3 +22,19 @@ resource "scalr_policy_group" "pinned" {
     tag        = "v1.4.0"
   }
 }
+
+# Evaluated only in the production workspaces that carry one of the given tags.
+resource "scalr_policy_group" "conditional" {
+  name            = "instance_types_production"
+  account_id      = "acc-xxxxxxxxxx"
+  vcs_provider_id = "vcs-xxxxxxxxxx"
+  vcs_repo {
+    identifier = "org/repo"
+    path       = "policies/instance"
+  }
+  conditions {
+    strategy          = "all"
+    environment_types = ["production"]
+    tag_ids           = ["tag-xxxxxxxxxx", "tag-yyyyyyyyyy"]
+  }
+}

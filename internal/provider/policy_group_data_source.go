@@ -45,6 +45,7 @@ type policyGroupDataSourceModel struct {
 	OpaVersion            types.String `tfsdk:"opa_version"`
 	EvaluateOn            types.String `tfsdk:"evaluate_on"`
 	VCSRepo               types.List   `tfsdk:"vcs_repo"`
+	Conditions            types.List   `tfsdk:"conditions"`
 	CommonFunctionsFolder types.String `tfsdk:"common_functions_folder"`
 	AccountID             types.String `tfsdk:"account_id"`
 	VCSProviderID         types.String `tfsdk:"vcs_provider_id"`
@@ -97,6 +98,12 @@ func (d *policyGroupDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 				MarkdownDescription: "Contains VCS-related meta-data for the policy group.",
 				ElementType:         policyGroupVcsRepoElementType,
 				Computed:            true,
+			},
+			"conditions": schema.ListAttribute{
+				MarkdownDescription: "The conditions that narrow the workspaces/runs the policy group is evaluated in," +
+					" empty when it is evaluated in every workspace of its scope.",
+				ElementType: policyGroupConditionsElementType,
+				Computed:    true,
 			},
 			"common_functions_folder": schema.StringAttribute{
 				MarkdownDescription: "An absolute path from the repository root to the folder that contains common rego functions.",
@@ -201,6 +208,7 @@ func (d *policyGroupDataSource) Read(ctx context.Context, req datasource.ReadReq
 	cfg.OpaVersion = pg.OpaVersion
 	cfg.EvaluateOn = pg.EvaluateOn
 	cfg.VCSRepo = pg.VCSRepo
+	cfg.Conditions = pg.Conditions
 	cfg.CommonFunctionsFolder = pg.CommonFunctionsFolder
 	cfg.AccountID = types.StringValue(accountID)
 	cfg.VCSProviderID = pg.VCSProviderID

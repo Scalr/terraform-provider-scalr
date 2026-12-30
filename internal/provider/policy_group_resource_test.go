@@ -395,6 +395,166 @@ func TestAccPolicyGroup_vcsRepoTag(t *testing.T) {
 	})
 }
 
+func TestAccPolicyGroup_conditions(t *testing.T) {
+	rInt := GetRandomInteger()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() {
+			// TODO: delete skip after SCALRCORE-19891
+			t.Skip("Works with personal token but does not work with github action token.")
+			testVcsAccGithubTokenPreCheck(t)
+		},
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckPolicyGroupDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccPolicyGroupConditionsConfig(rInt),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckPolicyGroupExists("scalr_policy_group.test", &schemas.PolicyGroup{}),
+					resource.TestCheckResourceAttr(
+						"scalr_policy_group.test", "conditions.0.strategy", "all",
+					),
+					resource.TestCheckResourceAttr(
+						"scalr_policy_group.test", "conditions.0.environment_types.#", "1",
+					),
+					resource.TestCheckTypeSetElemAttr(
+						"scalr_policy_group.test", "conditions.0.environment_types.*", "production",
+					),
+					resource.TestCheckResourceAttr(
+						"scalr_policy_group.test", "conditions.0.tag_ids.#", "1",
+					),
+					resource.TestCheckResourceAttrPair(
+						"scalr_policy_group.test", "conditions.0.tag_ids.0",
+						"scalr_tag.test", "id",
+					),
+				),
+			},
+			{
+				Config: testAccPolicyGroupConditionsUpdateConfig(rInt),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckPolicyGroupExists("scalr_policy_group.test", &schemas.PolicyGroup{}),
+					resource.TestCheckResourceAttr(
+						"scalr_policy_group.test", "conditions.0.strategy", "one-of",
+					),
+					resource.TestCheckResourceAttr(
+						"scalr_policy_group.test", "conditions.0.environment_types.#", "2",
+					),
+					resource.TestCheckTypeSetElemAttr(
+						"scalr_policy_group.test", "conditions.0.environment_types.*", "staging",
+					),
+					// The tag condition is dropped, so no workspace tag is required.
+					resource.TestCheckResourceAttr(
+						"scalr_policy_group.test", "conditions.0.tag_ids.#", "0",
+					),
+				),
+			},
+			{
+				// Removing the block evaluates the policy group in every workspace again.
+				Config: testAccPolicyGroupConditionsRemovedConfig(rInt),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckPolicyGroupExists("scalr_policy_group.test", &schemas.PolicyGroup{}),
+					resource.TestCheckResourceAttr("scalr_policy_group.test", "conditions.#", "0"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccPolicyGroup_conditionsEmpty(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "scalr_policy_group" "test" {
+  name            = "test-pg-empty-conditions"
+  vcs_provider_id = "vcs-xxxxxxxxxxxxxxxx"
+  vcs_repo {
+    identifier = "org/repo"
+  }
+  conditions {}
+}`,
+				ExpectError: regexp.MustCompile(`Invalid Attribute Combination`),
+				PlanOnly:    true,
+			},
+		},
+	})
+}
+
+func TestAccPolicyGroup_conditionsInvalidEnvironmentType(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "scalr_policy_group" "test" {
+  name            = "test-pg-invalid-environment-type"
+  vcs_provider_id = "vcs-xxxxxxxxxxxxxxxx"
+  vcs_repo {
+    identifier = "org/repo"
+  }
+  conditions {
+    environment_types = ["prod"]
+  }
+}`,
+				ExpectError: regexp.MustCompile(`Invalid Attribute Value Match`),
+				PlanOnly:    true,
+			},
+		},
+	})
+}
+
+func TestAccPolicyGroup_conditionsEmptyValues(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "scalr_policy_group" "test" {
+  name            = "test-pg-empty-condition-values"
+  vcs_provider_id = "vcs-xxxxxxxxxxxxxxxx"
+  vcs_repo {
+    identifier = "org/repo"
+  }
+  conditions {
+    tag_ids = []
+  }
+}`,
+				ExpectError: regexp.MustCompile(`Invalid Attribute Value`),
+				PlanOnly:    true,
+			},
+		},
+	})
+}
+
+func TestAccPolicyGroup_conditionsInvalidStrategy(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "scalr_policy_group" "test" {
+  name            = "test-pg-invalid-strategy"
+  vcs_provider_id = "vcs-xxxxxxxxxxxxxxxx"
+  vcs_repo {
+    identifier = "org/repo"
+  }
+  conditions {
+    strategy          = "any"
+    environment_types = ["production"]
+  }
+}`,
+				ExpectError: regexp.MustCompile(`Invalid Attribute Value Match`),
+				PlanOnly:    true,
+			},
+		},
+	})
+}
+
 func TestAccPolicyGroup_import(t *testing.T) {
 	rInt := GetRandomInteger()
 
@@ -598,6 +758,89 @@ resource "scalr_policy_group" "test" {
 		policyGroupVcsRepoPath,
 		commonFunctionsFolder,
 	)
+}
+
+func testAccPolicyGroupConditionsConfig(rInt int) string {
+	return fmt.Sprintf(`
+resource "scalr_vcs_provider" "test" {
+  name     = "test-github-%d"
+  vcs_type = "%s"
+  token    = "%s"
+}
+
+resource "scalr_tag" "test" {
+  name       = "test-pg-tag-%[1]d"
+  account_id = "%[4]s"
+}
+
+resource "scalr_policy_group" "test" {
+  name            = "test-pg-%[1]d"
+  account_id      = "%[4]s"
+  vcs_provider_id = scalr_vcs_provider.test.id
+  vcs_repo {
+    identifier = "%s"
+    path       = "%s"
+  }
+  conditions {
+    environment_types = ["production"]
+    tag_ids           = [scalr_tag.test.id]
+  }
+}
+`, rInt, string(scalr.Github), githubToken, defaultAccount, policyGroupVcsRepoID, policyGroupVcsRepoPath)
+}
+
+func testAccPolicyGroupConditionsUpdateConfig(rInt int) string {
+	return fmt.Sprintf(`
+resource "scalr_vcs_provider" "test" {
+  name     = "test-github-%d"
+  vcs_type = "%s"
+  token    = "%s"
+}
+
+resource "scalr_tag" "test" {
+  name       = "test-pg-tag-%[1]d"
+  account_id = "%[4]s"
+}
+
+resource "scalr_policy_group" "test" {
+  name            = "test-pg-%[1]d"
+  account_id      = "%[4]s"
+  vcs_provider_id = scalr_vcs_provider.test.id
+  vcs_repo {
+    identifier = "%s"
+    path       = "%s"
+  }
+  conditions {
+    strategy          = "one-of"
+    environment_types = ["production", "staging"]
+  }
+}
+`, rInt, string(scalr.Github), githubToken, defaultAccount, policyGroupVcsRepoID, policyGroupVcsRepoPath)
+}
+
+func testAccPolicyGroupConditionsRemovedConfig(rInt int) string {
+	return fmt.Sprintf(`
+resource "scalr_vcs_provider" "test" {
+  name     = "test-github-%d"
+  vcs_type = "%s"
+  token    = "%s"
+}
+
+resource "scalr_tag" "test" {
+  name       = "test-pg-tag-%[1]d"
+  account_id = "%[4]s"
+}
+
+resource "scalr_policy_group" "test" {
+  name            = "test-pg-%[1]d"
+  account_id      = "%[4]s"
+  vcs_provider_id = scalr_vcs_provider.test.id
+  vcs_repo {
+    identifier = "%s"
+    path       = "%s"
+  }
+}
+`, rInt, string(scalr.Github), githubToken, defaultAccount, policyGroupVcsRepoID, policyGroupVcsRepoPath)
 }
 
 func testAccPolicyGroupTagConfig(rInt int, tag string) string {

@@ -39,6 +39,7 @@ data "scalr_policy_group" "example2" {
 ### Read-Only
 
 - `common_functions_folder` (String) An absolute path from the repository root to the folder that contains common rego functions.
+- `conditions` (List of Object) The conditions that narrow the workspaces/runs the policy group is evaluated in, empty when it is evaluated in every workspace of its scope. (see [below for nested schema](#nestedatt--conditions))
 - `environments` (List of String) A list of the environments the policy group is linked to, or `["*"]` if enforced in all environments.
 - `error_message` (String) An error details if Scalr failed to process the policy group.
 - `evaluate_on` (String) The stage of the run the policy group is evaluated at: `pre-plan` or `post-plan`.
@@ -47,6 +48,16 @@ data "scalr_policy_group" "example2" {
 - `status` (String) A system status of the policy group.
 - `vcs_provider_id` (String) The VCS provider identifier for the repository where the policy group resides. In the format `vcs-<RANDOM STRING>`.
 - `vcs_repo` (List of Object) Contains VCS-related meta-data for the policy group. (see [below for nested schema](#nestedatt--vcs_repo))
+
+<a id="nestedatt--conditions"></a>
+### Nested Schema for `conditions`
+
+Read-Only:
+
+- `environment_types` (Set of String)
+- `strategy` (String)
+- `tag_ids` (Set of String)
+
 
 <a id="nestedatt--policies"></a>
 ### Nested Schema for `policies`
