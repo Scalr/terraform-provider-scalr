@@ -148,6 +148,45 @@ func TestAccPolicyGroupDataSource_vcsRepoTag(t *testing.T) {
 	})
 }
 
+func TestAccPolicyGroupDataSource_conditions(t *testing.T) {
+	rInt := GetRandomInteger()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() {
+			// TODO: delete skip after SCALRCORE-19891
+			t.Skip("Works with personal token but does not work with github action token.")
+			testVcsAccGithubTokenPreCheck(t)
+		},
+		ProtoV5ProviderFactories: protoV5ProviderFactories(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccPolicyGroupConditionsConfig(rInt),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet("scalr_policy_group.test", "id"),
+				),
+			},
+			{
+				PreConfig: waitForPolicyGroupFetch(fmt.Sprintf("test-pg-%d", rInt)),
+				Config:    testAccPolicyGroupConditionsDataSourceConfig(rInt),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						"data.scalr_policy_group.test", "conditions.0.strategy", "all",
+					),
+					resource.TestCheckTypeSetElemAttr(
+						"data.scalr_policy_group.test",
+						"conditions.0.environment_types.*",
+						"production",
+					),
+					resource.TestCheckResourceAttrPair(
+						"data.scalr_policy_group.test", "conditions.0.tag_ids.0",
+						"scalr_tag.test", "id",
+					),
+				),
+			},
+		},
+	})
+}
+
 func waitForPolicyGroupFetch(name string) func() {
 	return func() {
 		scalrClient := testAccProviderSDK.Meta().(*scalr.Client)
@@ -209,6 +248,18 @@ data "scalr_policy_group" "test" {
   account_id = "%s"
 }
 `, testAccPolicyGroupConfig(rInt), defaultAccount)
+}
+
+func testAccPolicyGroupConditionsDataSourceConfig(rInt int) string {
+	return fmt.Sprintf(`
+%s
+
+data "scalr_policy_group" "test" {
+  id         = scalr_policy_group.test.id
+  name       = scalr_policy_group.test.name
+  account_id = "%s"
+}
+`, testAccPolicyGroupConditionsConfig(rInt), defaultAccount)
 }
 
 func testAccPolicyGroupTagDataSourceConfig(rInt int, tag string) string {
